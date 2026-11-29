@@ -1851,9 +1851,9 @@ function startCbtTimer(jawabanId) {
             }
         }
 
-        // Cek kompensasi waktu live setiap 3 detik
+        // Cek kompensasi waktu live setiap 45 detik (hemat Disk IO & kuota Supabase free tier)
         timerTickCount++;
-        if (timerTickCount % 3 === 0) {
+        if (timerTickCount % 45 === 0) {
             checkLiveCompensation();
         }
     }
@@ -1881,7 +1881,7 @@ function startCbtAutoSave(jawabanId) {
     if (cbtAutoSaveInterval) clearInterval(cbtAutoSaveInterval);
     cbtAutoSaveInterval = setInterval(function () {
         saveCbtJawabanToDb(jawabanId, false);
-    }, 30000); // Every 30 seconds
+    }, 45000); // Tiap 45 detik (efisien bandwidth & Disk IO untuk 85+ siswa)
 }
 
 async function saveCbtJawabanToDb(jawabanId, silent) {
@@ -1897,45 +1897,6 @@ async function saveCbtJawabanToDb(jawabanId, silent) {
             tab_switch_count: cbtTabSwitchCount,
             updated_at: new Date().toISOString()
         }).eq('id', jawabanId);
-
-        // Periksa live jika pengawas memberikan kompensasi tambahan waktu
-        try {
-            const { data: curJwb } = await supabaseClient
-                .from('cbt_jawaban_siswa')
-                .select('tambahan_waktu_menit, jawaban_json')
-                .eq('id', jawabanId)
-                .maybeSingle();
-
-            if (curJwb) {
-                var curExt = parseInt(curJwb.tambahan_waktu_menit) || 0;
-                var curJwbJson = curJwb.jawaban_json || {};
-                var serverTargetMs = curJwbJson._target_deadline ? new Date(curJwbJson._target_deadline).getTime() : 0;
-
-                if (typeof window._cbtLastAppliedExtraMenit !== 'undefined' && curExt > window._cbtLastAppliedExtraMenit) {
-                    var diffM = curExt - window._cbtLastAppliedExtraMenit;
-                    window._cbtLastAppliedExtraMenit = curExt;
-                    var addedMs = diffM * 60 * 1000;
-                    if (!cbtDeadline || cbtDeadline.getTime() < Date.now()) {
-                        cbtDeadline = new Date(Date.now() + addedMs);
-                    } else {
-                        cbtDeadline = new Date(cbtDeadline.getTime() + addedMs);
-                    }
-                    window._cbtLastAppliedDeadlineMs = cbtDeadline.getTime();
-                    if (cbtJawabanMap) cbtJawabanMap._target_deadline = cbtDeadline.toISOString();
-                    if (typeof showToast === 'function') {
-                        showToast('⏰ Anda mendapatkan kompensasi waktu +' + diffM + ' menit dari pengawas!', 'success');
-                    }
-                } else if (serverTargetMs && serverTargetMs > Date.now()) {
-                    var curDeadlineMs = cbtDeadline ? cbtDeadline.getTime() : 0;
-                    if (Math.abs(serverTargetMs - curDeadlineMs) >= 4000 && Math.abs(serverTargetMs - (window._cbtLastAppliedDeadlineMs || 0)) >= 4000) {
-                        window._cbtLastAppliedDeadlineMs = serverTargetMs;
-                        window._cbtLastAppliedExtraMenit = curExt;
-                        cbtDeadline = new Date(serverTargetMs);
-                        if (cbtJawabanMap) cbtJawabanMap._target_deadline = curJwbJson._target_deadline;
-                    }
-                }
-            }
-        } catch (errTime) { }
 
         if (!silent) {
             // Show subtle save indicator
