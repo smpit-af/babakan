@@ -6425,12 +6425,17 @@ async function loadSoalUjian() {
         var sesiMap = {};
         if (cbtAsesmenIds.length > 0) {
             const { data: sesiData } = await supabaseClient.from('cbt_sesi_ujian')
-                .select('id, asesmen_id, token, status, durasi_menit, created_at')
+                .select('id, asesmen_id, token, status, created_at')
                 .in('asesmen_id', cbtAsesmenIds)
                 .order('created_at', { ascending: false });
             if (sesiData) {
+                // Prioritaskan sesi yang sedang 'berjalan'
                 sesiData.forEach(function (s) {
-                    if (!sesiMap[s.asesmen_id]) sesiMap[s.asesmen_id] = s; // ambil yang terbaru saja
+                    if (s.status === 'berjalan') {
+                        sesiMap[s.asesmen_id] = s;
+                    } else if (!sesiMap[s.asesmen_id]) {
+                        sesiMap[s.asesmen_id] = s;
+                    }
                 });
             }
         }
@@ -6603,7 +6608,7 @@ async function loadSoalUjian() {
                     tutupInfo +
                     '  </div>' +
                     '</div>' +
-                    ctaBtn +
+                    (currentRole === 'siswa' ? ctaBtn : '<div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-top:.8rem;"><button onclick="openMonitorCbt(\'' + a.id + '\')" class="btn btn-sm" style="flex:1;background:linear-gradient(135deg,#0284c7,#0369a1);color:white;border:none;border-radius:10px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px;padding:.65rem;box-shadow:0 3px 10px rgba(2,132,199,.2);min-width:140px;"><i data-lucide="radio" style="width:15px;height:15px;"></i> Monitor & Token</button><div style="flex:1;min-width:140px;">' + ctaBtn + '</div></div>') +
                     '</div>';
             }).join('');
             if (window.lucide) lucide.createIcons();
