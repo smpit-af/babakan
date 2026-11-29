@@ -207,9 +207,21 @@ function isKelasMatch(siswaKelasNama, siswaTingkat, asesmenKelas) {
     return false;
 }
 
-// Dapatkan data siswa yang sedang login dari Data Induk Siswa secara akurat
+// Dapatkan data siswa yang sedang login dari Data Induk Siswa secara akurat (dengan cache memori & sessionStorage)
+var _cachedStudentInfo = null;
 async function getLoggedStudentInfo() {
     if (!currentUser || !supabaseClient) return null;
+    if (_cachedStudentInfo && _cachedStudentInfo._user_id === currentUser.id) {
+        return _cachedStudentInfo;
+    }
+    try {
+        var localCached = sessionStorage.getItem('cbt_cached_student_' + currentUser.id);
+        if (localCached) {
+            _cachedStudentInfo = JSON.parse(localCached);
+            return _cachedStudentInfo;
+        }
+    } catch (eCache) { }
+
     try {
         var sData = null;
 
@@ -264,6 +276,9 @@ async function getLoggedStudentInfo() {
                     };
                 }
             }
+            sData._user_id = currentUser.id;
+            _cachedStudentInfo = sData;
+            try { sessionStorage.setItem('cbt_cached_student_' + currentUser.id, JSON.stringify(sData)); } catch (eSav) { }
         }
 
         return sData;
