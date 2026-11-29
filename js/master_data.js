@@ -6393,7 +6393,7 @@ async function loadSoalUjian() {
         // Ambil asesmen yang sudah dikirim ke ujian (HANYA status terbit / siap uji, ujian_sent_at IS NOT NULL dan belum diarsipkan)
         const { data, error } = await supabaseClient
             .from('asesmen')
-            .select('*')
+            .select('id, judul, mata_pelajaran, kelas, tipe_ujian, status, waktu_menit, tanggal_pelaksanaan, bobot_pg, bobot_essay, google_form_url, is_cbt_native, waktu_selesai_ujian, ujian_sent_at, archived_at, deleted_at, ujian_aktif')
             .eq('status', 'terbit')
             .not('ujian_sent_at', 'is', null)
             .is('deleted_at', null)
@@ -6425,7 +6425,7 @@ async function loadSoalUjian() {
         var sesiMap = {};
         if (cbtAsesmenIds.length > 0) {
             const { data: sesiData } = await supabaseClient.from('cbt_sesi_ujian')
-                .select('*')
+                .select('id, asesmen_id, token, status, durasi_menit, created_at')
                 .in('asesmen_id', cbtAsesmenIds)
                 .order('created_at', { ascending: false });
             if (sesiData) {
