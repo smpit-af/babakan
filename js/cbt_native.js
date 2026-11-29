@@ -206,6 +206,7 @@ function closeMonitorCbtModal() {
         clearInterval(cbtTokenInterval);
         cbtTokenInterval = null;
     }
+    if (typeof loadSoalUjian === 'function') loadSoalUjian();
 }
 
 if (!window._escListenerAttached) {
@@ -294,17 +295,18 @@ async function konfirmasiMulaiSesiCbt(asesmenId) {
         });
         if (error) throw error;
 
-        // 2. Set ujian_aktif = true + simpan waktu
+        // 2. Set ujian_aktif = true + simpan waktu (reset waktu_selesai_ujian ke null jika mode manual agar tidak tertutup otomatis oleh jadwal lampau)
         var updatePayload = {
             ujian_aktif: true,
-            waktu_mulai_ujian: new Date().toISOString()
+            waktu_mulai_ujian: new Date().toISOString(),
+            waktu_selesai_ujian: waktuSelesai || null
         };
-        if (waktuSelesai) updatePayload.waktu_selesai_ujian = waktuSelesai;
         
         await supabaseClient.from('asesmen').update(updatePayload).eq('id', asesmenId);
 
         closeNotifModal();
         openMonitorCbt(asesmenId);
+        if (typeof loadSoalUjian === 'function') loadSoalUjian();
     } catch (e) {
         showToast('Gagal membuat sesi: ' + e.message, 'error');
     } finally {
@@ -357,6 +359,7 @@ async function stopSesiCbt(sesiId, asesmenId) {
                 closeNotifModal();
                 showToast('Sesi CBT ditutup! Semua jawaban dikumpulkan.', 'success');
                 if (typeof loadAsesmenList === 'function') loadAsesmenList();
+                if (typeof loadSoalUjian === 'function') loadSoalUjian();
             } catch (e) {
                 showToast('Gagal menutup sesi: ' + e.message, 'error');
             } finally {
