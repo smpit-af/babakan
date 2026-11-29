@@ -66,10 +66,10 @@ async function initDashboard() {
 
         // Apply role-based visibility
         applyRoleVisibility();
-        loadStats();
 
-        // Load data for admin/kurikulum
+        // Load data KHUSUS admin/kurikulum (Hemat kuota Supabase, jangan jalankan untuk siswa!)
         if (['admin', 'kurikulum'].includes(currentRole)) {
+            loadStats();
             renderPendingAccounts();
             renderActiveAccounts();
             renderInactiveAccounts();
@@ -88,6 +88,9 @@ async function initDashboard() {
             loadKontenHero();
             loadKontenVisiMisi();
             loadKontenTestimoni();
+            loadDashGuru();
+            loadDashSiswa();
+            loadGaleriBeranda();
         }
 
         // Load essential data for bendahara (master kelas + siswa needed for keuangan)
@@ -96,17 +99,21 @@ async function initDashboard() {
             loadSiswaData();
         }
 
-        // Load pengumuman, galeri, + siswa for dashboard (all roles)
+        // Pengumuman dashboard (dibatasi ringkas)
         loadDashboardPengumuman();
-        loadGaleriBeranda();
-        loadDashGuru();
-        loadDashSiswa();
 
         animateDashboardCards();
 
-        // Auto-resume sesi CBT aktif jika siswa sempat keluar browser atau baterai habis saat ujian
-        if (currentRole === 'siswa' && typeof cbtAutoResumeSession === 'function') {
-            cbtAutoResumeSession();
+        // Khusus Siswa: Prioritaskan navigasi langsung ke menu Soal Ujian & auto-resume CBT
+        if (currentRole === 'siswa') {
+            if (typeof cbtAutoResumeSession === 'function') {
+                cbtAutoResumeSession();
+            }
+            // Langsung arahkan tampilan siswa ke Soal Ujian agar tidak membebani halaman beranda
+            if (typeof showSection === 'function') {
+                var linkUjian = document.querySelector('.sidebar-link.role-ujian');
+                showSection('sectionSoalUjian', linkUjian);
+            }
         }
 
         // Cek dan tutup otomatis sesi CBT yang jadwalnya sudah selesai
@@ -114,9 +121,11 @@ async function initDashboard() {
             cbtScheduleChecker();
         }
 
-        // Setup Jeda Pemeliharaan Auto Kick
+        // Setup Jeda Pemeliharaan Auto Kick (Interval diperpanjang ke 2 menit untuk hemat Disk IO 85+ siswa)
         if (currentRole !== 'admin' && currentRole !== 'kurikulum') {
             setInterval(async function () {
+                // Jangan cek jika siswa sedang aktif di dalam layar ujian penuh CBT
+                if (document.getElementById('cbtFullscreen')) return;
                 try {
                     const { data: maint } = await supabaseClient.from('system_settings').select('value').eq('key', 'maintenance_mode').single();
                     if (maint && maint.value === 'true') {
@@ -124,7 +133,7 @@ async function initDashboard() {
                         window.location.href = 'index.html?maintenance=1';
                     }
                 } catch (e) { }
-            }, 10000); // Cek status tiap 10 detik
+            }, 120000); // Cek status tiap 2 menit (sebelumnya 10 detik, menghemat ~92% query)
         }
     } catch (err) {
         console.error('initDashboard error:', err);
@@ -904,12 +913,25 @@ function deletePengumuman(id, judul) {
 }
 
 // Display active pengumuman as banners on dashboard
+var _cachedPengumuman = null;
+var _cachedPengumumanTime = 0;
 async function loadDashboardPengumuman() {
     var container = document.getElementById('dashboardPengumumanArea');
     if (!container || !supabaseClient) return;
     try {
-        const { data, error } = await supabaseClient.from('pengumuman').select('*').eq('is_active', true).order('created_at', { ascending: false });
-        if (error) throw error;
+        var data = _cachedPengumuman;
+        var now = Date.now();
+        if (!data || (now - _cachedPengumumanTime > 180000)) { // Cache 3 menit
+            const { data: res, error } = await supabaseClient.from('pengumuman')
+                .select('id, judul, isi, prioritas, created_at')
+                .eq('is_active', true)
+                .order('created_at', { ascending: false })
+                .limit(5);
+            if (error) throw error;
+            data = res || [];
+            _cachedPengumuman = data;
+            _cachedPengumumanTime = now;
+        }
         if (!data || data.length === 0) {
             container.innerHTML = '';
             container.style.display = 'none';
