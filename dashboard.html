@@ -1973,12 +1973,17 @@
             </select></div>
           <button class="btn btn-primary" onclick="loadPenilaianTable()" style="height:42px;"><i data-lucide="search"
               style="width:16px;height:16px;"></i> Tampilkan Siswa</button>
+          <button class="btn btn-outline" id="btnCetakPdfPenilaianFilter" onclick="cetakPdfInputPenilaian()" style="height:42px;display:inline-flex;align-items:center;gap:6px;font-weight:700;color:#0284c7;border-color:#38bdf8;background:#f0f9ff;" title="Cetak PDF Rekap Nilai Siswa"><i data-lucide="printer"
+              style="width:16px;height:16px;"></i> Cetak PDF</button>
         </div>
       </div>
       <div class="card">
         <div class="flex-responsive-header" style="margin-bottom:1rem;">
           <h3>Daftar Nilai Siswa</h3>
           <div class="modal-footer-responsive">
+            <button class="btn btn-outline" id="btnCetakPdfPenilaian" onclick="cetakPdfInputPenilaian()"
+              style="display:none;color:#0284c7;border-color:#38bdf8;background:#f0f9ff;font-weight:700;"><i data-lucide="printer"
+                style="width:16px;height:16px;"></i> Cetak PDF Nilai</button>
             <button class="btn btn-outline" id="btnResetNilaiSemua" onclick="resetSemuaNilai()"
               style="display:none;color:var(--danger);border-color:var(--danger);"><i data-lucide="refresh-cw"
                 style="width:16px;height:16px;"></i> Reset Semua Nilai</button>
@@ -8088,7 +8093,7 @@
   <!-- App JS (Modular) -->
   <script src="js/utils.js?v=20261129_sesi_fix"></script>
   <script src="js/auth.js"></script>
-  <script src="js/master_data.js?v=20261130_fix_tarik_nilai"></script>
+  <script src="js/master_data.js?v=20261201_cetak_penilaian"></script>
   <script src="js/keuangan.js"></script>
   <script src="js/asesmen.js"></script>
   <script src="js/dashboard_ui.js?v=20261129_sesi_fix"></script>
