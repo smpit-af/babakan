@@ -6271,10 +6271,97 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
         }
 
         var headers = rows[0].map(function(h) { return (h || '').trim().toLowerCase(); });
-        var idxNama = headers.findIndex(function(h) { return h === 'nama' || h === 'nama lengkap' || h.indexOf('nama') !== -1; });
-        var idxNilaiAkhir = headers.findIndex(function(h) {
-            return h === 'nilai akhir keseluruhan' || h === 'nilai akhir' || h === 'skor' || h === 'score' || h === 'nilai' || h === 'total poin pg';
-        });
+        var idxNama = -1;
+        for (var hi = 0; hi < headers.length; hi++) {
+            var hv = headers[hi];
+            if (hv === 'nama lengkap' || hv === 'nama') { idxNama = hi; break; }
+        }
+        if (idxNama === -1) {
+            for (var hi2 = 0; hi2 < headers.length; hi2++) {
+                if (headers[hi2].indexOf('nama') !== -1) { idxNama = hi2; break; }
+            }
+        }
+
+        // Deteksi kolom nilai/skor dengan prioritas: NILAI AKHIR > TOTAL POIN PG > Score/Skor bawaan Google Forms
+        var idxNilaiAkhir = -1;
+        var idxTotalPoinPG = -1;
+        var idxSkorGF = -1;
+        var idxBenarPG = -1;
+        for (var hj = 0; hj < headers.length; hj++) {
+            var col = headers[hj];
+            if (col === 'nilai akhir keseluruhan' || col === 'nilai akhir') {
+                idxNilaiAkhir = hj;
+            } else if (col === 'total poin pg') {
+                idxTotalPoinPG = hj;
+            } else if (col === 'skor' || col === 'score' || col === 'nilai') {
+                idxSkorGF = hj;
+            } else if (col === 'benar pg') {
+                idxBenarPG = hj;
+            }
+        }
+
+        // Tentukan kolom skor efektif berdasarkan prioritas
+        var scoreColIdx = -1;
+        var scoreColName = '';
+        if (idxNilaiAkhir !== -1) { scoreColIdx = idxNilaiAkhir; scoreColName = 'NILAI AKHIR KESELURUHAN'; }
+        else if (idxTotalPoinPG !== -1) { scoreColIdx = idxTotalPoinPG; scoreColName = 'TOTAL POIN PG'; }
+        else if (idxSkorGF !== -1) { scoreColIdx = idxSkorGF; scoreColName = 'Skor/Score'; }
+
+        // Fallback cerdas: Jika tidak ada kolom skor sama sekali DAN sumber = Jawaban Formulir 1,
+        // coba pemicu koreksi sinkron ke GAS lalu baca ulang dari Hasil Koreksi
+        if (scoreColIdx === -1 && sheetSourceUsed === 'Jawaban Formulir 1') {
+            showGlobalLoader('Memicu koreksi otomatis di server Google...');
+            try {
+                var gasUrlSync = await _getGasUrl();
+                if (gasUrlSync) {
+                    var regradeRes = await fetch(gasUrlSync, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify({ action: 'regrade', sheet_id: fileId, asesmen_id: asesmenId })
+                    });
+                    if (regradeRes.ok) {
+                        // Tunggu sebentar agar spreadsheet tersimpan
+                        await new Promise(function(resolve) { setTimeout(resolve, 3000); });
+                        // Baca ulang dari Hasil Koreksi
+                        var cbSync = '&_cb=' + Date.now();
+                        var resSync = await fetch('https://docs.google.com/spreadsheets/d/' + fileId + '/gviz/tq?tqx=out:csv&sheet=' + encodeURIComponent('Hasil Koreksi') + cbSync);
+                        if (resSync.ok) {
+                            var tSync = await resSync.text();
+                            if (tSync && tSync.indexOf('<!DOCTYPE') === -1 && tSync.trim().length > 10) {
+                                var rowsSync = parseCSV(tSync);
+                                if (rowsSync.length > 1) {
+                                    rows = rowsSync;
+                                    headers = rows[0].map(function(h) { return (h || '').trim().toLowerCase(); });
+                                    sheetSourceUsed = 'Hasil Koreksi (auto-regrade)';
+                                    // Re-detect semua indeks kolom
+                                    idxNama = -1;
+                                    for (var hk = 0; hk < headers.length; hk++) {
+                                        if (headers[hk] === 'nama lengkap' || headers[hk] === 'nama') { idxNama = hk; break; }
+                                    }
+                                    if (idxNama === -1) {
+                                        for (var hk2 = 0; hk2 < headers.length; hk2++) {
+                                            if (headers[hk2].indexOf('nama') !== -1) { idxNama = hk2; break; }
+                                        }
+                                    }
+                                    idxNilaiAkhir = -1; idxTotalPoinPG = -1; idxSkorGF = -1; idxBenarPG = -1;
+                                    for (var hm = 0; hm < headers.length; hm++) {
+                                        var colm = headers[hm];
+                                        if (colm === 'nilai akhir keseluruhan' || colm === 'nilai akhir') idxNilaiAkhir = hm;
+                                        else if (colm === 'total poin pg') idxTotalPoinPG = hm;
+                                        else if (colm === 'skor' || colm === 'score' || colm === 'nilai') idxSkorGF = hm;
+                                        else if (colm === 'benar pg') idxBenarPG = hm;
+                                    }
+                                    scoreColIdx = -1; scoreColName = '';
+                                    if (idxNilaiAkhir !== -1) { scoreColIdx = idxNilaiAkhir; scoreColName = 'NILAI AKHIR KESELURUHAN'; }
+                                    else if (idxTotalPoinPG !== -1) { scoreColIdx = idxTotalPoinPG; scoreColName = 'TOTAL POIN PG'; }
+                                    else if (idxSkorGF !== -1) { scoreColIdx = idxSkorGF; scoreColName = 'Skor/Score'; }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch(errSync) { /* silent, lanjut dengan data yang ada */ }
+        }
 
         if (idxNama === -1) {
             throw new Error('Kolom "Nama" atau "Nama Lengkap" tidak ditemukan di Spreadsheet.');
@@ -6297,17 +6384,25 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
         }
 
         var hasilRows = [];
+        var _dedupMap = {};
         for (var r = 1; r < rows.length; r++) {
             var rowData = rows[r];
             var rawNama = (rowData[idxNama] || '').trim();
             if (!rawNama) continue;
 
-            var rawNilai = idxNilaiAkhir !== -1 ? rowData[idxNilaiAkhir] : 0;
+            var rawNilai = scoreColIdx !== -1 ? (rowData[scoreColIdx] || '') : '';
             var cleanNilai = 0;
             if (typeof rawNilai === 'string' && rawNilai.indexOf('/') !== -1) {
                 cleanNilai = parseFloat(rawNilai.split('/')[0].trim()) || 0;
             } else {
                 cleanNilai = parseFloat(rawNilai) || 0;
+            }
+
+            // Jika nilai masih 0 DAN ada kolom benar PG, hitung manual: benar * bobot
+            if (cleanNilai === 0 && idxBenarPG !== -1) {
+                var benarVal = parseFloat(rowData[idxBenarPG]) || 0;
+                var bobotPGHitung = parseInt(asm.bobot_pg) || 2;
+                cleanNilai = benarVal * bobotPGHitung;
             }
 
             var matchedSiswa = siswaList.find(function(s) {
@@ -6316,14 +6411,22 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
                 return sNama === rNama || rNama.indexOf(sNama) !== -1 || sNama.indexOf(rNama) !== -1;
             });
 
-            hasilRows.push({
-                nama_sheet: rawNama,
-                nilai: Math.round(cleanNilai),
-                siswa_id: matchedSiswa ? matchedSiswa.id : null,
-                siswa_nama: matchedSiswa ? matchedSiswa.nama_lengkap : rawNama,
-                matched: !!matchedSiswa
-            });
+            var siswaKey = matchedSiswa ? matchedSiswa.id : ('unmatched_' + rawNama.toLowerCase());
+            var existing = _dedupMap[siswaKey];
+
+            // Deduplikasi: jika siswa yang sama submit >1 kali, simpan nilai tertinggi
+            if (!existing || Math.round(cleanNilai) > existing.nilai) {
+                _dedupMap[siswaKey] = {
+                    nama_sheet: rawNama,
+                    nilai: Math.round(cleanNilai),
+                    siswa_id: matchedSiswa ? matchedSiswa.id : null,
+                    siswa_nama: matchedSiswa ? matchedSiswa.nama_lengkap : rawNama,
+                    matched: !!matchedSiswa
+                };
+            }
         }
+
+        hasilRows = Object.keys(_dedupMap).map(function(k) { return _dedupMap[k]; });
 
         hideGlobalLoader();
 
@@ -6332,7 +6435,15 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
             return;
         }
 
+        // Peringatan jika semua skor 0
+        var allZero = hasilRows.every(function(r) { return r.nilai === 0; });
+        if (allZero && hasilRows.length > 0) {
+            showToast('⚠️ Semua nilai terbaca 0. Pastikan Anda sudah klik "⚡ Koreksi Sheet" terlebih dahulu agar Spreadsheet terisi nilai, lalu coba kembali.', 'warning');
+        }
+
         // Tampilkan Modal Pratinjau dan Konfirmasi Pengiriman ke Input Penilaian
+        // Sertakan info sumber data
+        window._tarikGformDebug = { sheetSource: sheetSourceUsed, scoreCol: scoreColName || '(tidak ditemukan)', scoreColIdx: scoreColIdx };
         showTarikNilaiGformModal(asm, hasilRows, kelasId, mapelId);
 
     } catch (e) {
@@ -6366,6 +6477,9 @@ function showTarikNilaiGformModal(asm, hasilRows, kelasId, mapelId) {
             '</tr>';
     }).join('');
 
+    var debugInfo = window._tarikGformDebug || {};
+    var debugHtml = '<div style="font-size:0.72rem;color:#94a3b8;margin-top:2px;">Sumber: ' + escHtml(debugInfo.sheetSource || '-') + ' | Kolom skor: ' + escHtml(debugInfo.scoreCol || '-') + '</div>';
+
     var html = '<div style="text-align:left;">' +
         '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:1rem;margin-bottom:1rem;">' +
         '<div style="font-weight:800;color:#166534;margin-bottom:4px;">📊 ' + escHtml(asm.judul) + '</div>' +
@@ -6375,6 +6489,7 @@ function showTarikNilaiGformModal(asm, hasilRows, kelasId, mapelId) {
         '<span>Total Respon: <strong>' + hasilRows.length + ' siswa</strong></span>' +
         '<span>Terverifikasi: <strong>' + matchedCount + ' siswa</strong></span>' +
         '</div>' +
+        debugHtml +
         '</div>' +
 
         '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:1rem;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid #e2e8f0;">' +
@@ -6436,6 +6551,20 @@ async function eksekusiSimpanNilaiGform() {
         showToast('Tidak ada siswa yang cocok dengan data sekolah.', 'warning');
         return;
     }
+
+    // ========== DEDUPLIKASI KRITIS ==========
+    // Jika satu siswa submit >1 kali, hanya ambil nilai tertinggi.
+    // Tanpa ini, Supabase/Postgres menolak upsert batch dengan error
+    // "ON CONFLICT DO UPDATE command cannot affect row a second time"
+    var dedupDict = {};
+    validData.forEach(function(vd) {
+        var key = vd.siswa_id;
+        if (!dedupDict[key] || vd.nilai > dedupDict[key].nilai) {
+            dedupDict[key] = vd;
+        }
+    });
+    validData = Object.keys(dedupDict).map(function(k) { return dedupDict[k]; });
+    // =========================================
 
     closeNotifModal();
     showGlobalLoader('Menyimpan ' + validData.length + ' nilai siswa ke Input Penilaian...');
