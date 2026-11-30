@@ -1671,6 +1671,17 @@ function renderSoalCbt(index) {
     updateNavGridCbt();
 }
 
+// Simpan jawaban seketika ke localStorage perangkat siswa (0ms, 100% aman jika offline/reload)
+function saveCbtStateToLocalStorage() {
+    if (!cbtJawabanId) return;
+    try {
+        var curSess = JSON.parse(localStorage.getItem('cbt_active_session') || '{}');
+        curSess.jawabanMap = cbtJawabanMap;
+        curSess.lastUpdated = Date.now();
+        localStorage.setItem('cbt_active_session', JSON.stringify(curSess));
+    } catch(e) {}
+}
+
 // Debounce auto-save seketika (instant save) saat siswa memilih jawaban / mengetik essay
 var _cbtSaveDebounceTimer = null;
 function triggerCbtImmediateSave(delay) {
@@ -1678,7 +1689,7 @@ function triggerCbtImmediateSave(delay) {
     if (_cbtSaveDebounceTimer) clearTimeout(_cbtSaveDebounceTimer);
     _cbtSaveDebounceTimer = setTimeout(function() {
         saveCbtJawabanToDb(cbtJawabanId, true);
-    }, delay != null ? delay : 250);
+    }, delay != null ? delay : 2000);
 }
 
 function flushCbtImmediateSave() {
@@ -1695,23 +1706,28 @@ function pilihJawabanPgCbt(nomorSoal, huruf) {
     var key = 'soal_' + nomorSoal;
     cbtJawabanMap[key] = huruf;
     renderSoalCbt(cbtCurrentSoalIndex);
-    // Simpan instan ke database agar langsung terbaca di menu Intip Pengawas
-    triggerCbtImmediateSave(200);
+    // Simpan instan ke localStorage agar 100% aman di HP siswa
+    saveCbtStateToLocalStorage();
+    // Debounce 2 detik ke database agar tidak membebani Disk IO Supabase saat 85 siswa aktif
+    triggerCbtImmediateSave(2000);
 }
 
 function simpanJawabanEssayCbt(nomorSoal, text) {
     var key = 'soal_' + nomorSoal;
     cbtJawabanMap[key] = text;
     updateNavGridCbt();
-    // Simpan essay dengan debounce 400ms saat mengetik
-    triggerCbtImmediateSave(400);
+    // Simpan instan ke localStorage
+    saveCbtStateToLocalStorage();
+    // Simpan essay dengan debounce 2 detik setelah siswa selesai mengetik (sangat hemat Disk IO)
+    triggerCbtImmediateSave(2000);
 }
 
 function toggleRaguCbt(nomorSoal, isRagu) {
     var key = 'ragu_' + nomorSoal;
     cbtJawabanMap[key] = isRagu;
     updateNavGridCbt();
-    triggerCbtImmediateSave(200);
+    saveCbtStateToLocalStorage();
+    triggerCbtImmediateSave(2000);
 }
 
 function navigasiSoalCbt(direction) {
