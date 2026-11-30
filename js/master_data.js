@@ -5727,8 +5727,16 @@ async function loadAsesmenList() {
                     }
                 }
 
+                // Tombol aksi Google Form cadangan
+                var gformBtn = '';
+                if (a.google_form_url) {
+                    gformBtn = '<button class="btn-icon" style="background:rgba(5,150,105,.12);color:#059669;" onclick="showExistingGoogleFormLink(\'' + a.id + '\')" title="Salin Link Google Form / WA"><i data-lucide="link" style="width:14px;height:14px"></i></button>';
+                } else {
+                    gformBtn = '<button class="btn-icon" style="background:rgba(234,88,12,.12);color:#ea580c;" onclick="generateGoogleFormFromAsesmen(\'' + a.id + '\')" title="Buat Google Form Cadangan"><i data-lucide="file-plus-2" style="width:14px;height:14px"></i></button>';
+                }
+
                 aksiHtml = '<button class="btn-icon btn-icon-blue" onclick="previewAsesmen(\'' + a.id + '\')" title="Detail/Preview"><i data-lucide="eye" style="width:14px;height:14px"></i></button>' +
-                    cbtBtn + analisisBtn + sendBtn +
+                    cbtBtn + analisisBtn + gformBtn + sendBtn +
                     '<button class="btn-icon btn-icon-amber" onclick="archiveAsesmen(\'' + a.id + '\')" title="Arsipkan"><i data-lucide="archive" style="width:14px;height:14px"></i></button>' +
                     '<button class="btn-icon btn-icon-red" onclick="deleteAsesmen(\'' + a.id + '\')" title="Hapus"><i data-lucide="trash-2" style="width:14px;height:14px"></i></button>';
             } else {
@@ -5839,6 +5847,12 @@ async function loadReviewDraftList() {
 
             if (isAdminKurikulum) {
                 aksiHtml += '<button class="btn-icon" style="background:rgba(37,99,235,.12);color:#2563eb;" onclick="openAdminReviewModal(\'' + a.id + '\')" title="Review & Terbitkan"><i data-lucide="clipboard-check" style="width:15px;height:15px;"></i></button>';
+                // Tombol Google Form: Buat baru atau Lihat link yang sudah ada
+                if (a.google_form_url) {
+                    aksiHtml += '<button class="btn-icon" style="background:rgba(52,211,153,.15);color:#059669;" onclick="showExistingGoogleFormLink(\'' + a.id + '\')"  title="Salin Link Google Form"><i data-lucide="link" style="width:14px;height:14px;"></i></button>';
+                } else {
+                    aksiHtml += '<button class="btn-icon" style="background:rgba(234,88,12,.12);color:#ea580c;" onclick="generateGoogleFormFromAsesmen(\'' + a.id + '\')"  title="Buat Google Form"><i data-lucide="file-plus-2" style="width:14px;height:14px;"></i></button>';
+                }
                 aksiHtml += '<button class="btn-icon btn-icon-blue" onclick="editAsesmenDraft(\'' + a.id + '\')" title="Edit"><i data-lucide="pencil" style="width:14px;height:14px"></i></button>';
                 aksiHtml += '<button class="btn-icon btn-icon-red" onclick="deleteAsesmen(\'' + a.id + '\')" title="Hapus"><i data-lucide="trash-2" style="width:14px;height:14px"></i></button>';
             } else {
@@ -6002,6 +6016,485 @@ async function submitSalinanAsDraft(id) {
     );
 }
 
+// ============================================================
+// TAB CADANGAN GOOGLE FORM & SPREADSHEET
+// ============================================================
+
+// --- Load Daftar Cadangan Google Form (Tab Khusus Google Form & Spreadsheet) ---
+async function loadCadanganGoogleFormList() {
+    var tbody = document.getElementById('gformTableBody');
+    var badgeEl = document.getElementById('gformCountBadge');
+    var tabBadge = document.getElementById('tabBadgeGform');
+    if (!tbody || !supabaseClient) return;
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:2rem;color:var(--text-light)">Memuat data cadangan Google Form...</td></tr>';
+
+    try {
+        var isAdminKurikulum = currentRole === 'admin' || currentRole === 'kurikulum';
+        var query = supabaseClient.from('asesmen')
+            .select('*')
+            .is('deleted_at', null)
+            .is('archived_at', null)
+            .not('google_form_url', 'is', null)
+            .order('updated_at', { ascending: false });
+
+        const { data, error } = await query;
+        if (error) throw error;
+
+        var allItems = (data || []).filter(function (a) { return !a.archived_at && a.google_form_url; });
+        var displayList = isAdminKurikulum
+            ? allItems
+            : allItems.filter(function (a) { return currentUser && a.created_by === currentUser.id; });
+
+        if (badgeEl) badgeEl.textContent = displayList.length + ' soal';
+        if (tabBadge) {
+            tabBadge.textContent = displayList.length;
+            tabBadge.style.display = displayList.length > 0 ? 'inline-block' : 'none';
+        }
+
+        if (displayList.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:2.5rem;color:var(--text-light)">' +
+                'Belum ada soal yang memiliki link Google Form. Anda dapat membuat Google Form cadangan kapan saja dari tab <strong>Review & Draft</strong> atau tab <strong>Ujian Siap Uji</strong>.' +
+                '</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = displayList.map(function (a, i) {
+            var statusBadge = '';
+            if (a.status === 'terbit') {
+                statusBadge = '<span style="background:rgba(16,185,129,0.15);color:#059669;padding:4px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="radio" style="width:12px;height:12px;"></i> Siap Uji CBT</span>';
+            } else if (a.review_status === 'menunggu_review') {
+                statusBadge = '<span style="background:rgba(245,158,11,0.15);color:#d97706;padding:4px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="clock" style="width:12px;height:12px;"></i> Review Admin</span>';
+            } else {
+                statusBadge = '<span style="background:rgba(100,116,139,0.15);color:#64748b;padding:4px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="file-edit" style="width:12px;height:12px;"></i> Draft Soal</span>';
+            }
+
+            var linkGformHtml =
+                '<div style="display:inline-flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;">' +
+                '<button class="btn btn-sm" onclick="showExistingGoogleFormLink(\'' + a.id + '\')" style="background:#059669;color:#fff;border:none;padding:6px 12px;border-radius:8px;font-size:0.78rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;cursor:pointer;min-height:36px;" title="Salin Link WA">' +
+                '<i data-lucide="copy" style="width:13px;height:13px;"></i> Salin WA</button>' +
+                '<a href="' + escAttr(a.google_form_url) + '" target="_blank" class="btn btn-sm btn-outline" style="padding:6px 10px;border-radius:8px;font-size:0.78rem;display:inline-flex;align-items:center;gap:4px;color:#2563eb;border-color:#bfdbfe;text-decoration:none;min-height:36px;" title="Buka Form">' +
+                '<i data-lucide="external-link" style="width:13px;height:13px;"></i> Buka</a>' +
+                '</div>';
+
+            var sheetHtml = '';
+            if (a.google_sheet_url) {
+                sheetHtml = '<a href="' + escAttr(a.google_sheet_url) + '" target="_blank" class="btn btn-sm btn-outline" style="padding:6px 12px;border-radius:8px;font-size:0.78rem;display:inline-flex;align-items:center;gap:4px;color:#059669;border-color:#a7f3d0;text-decoration:none;min-height:36px;" title="Buka Spreadsheet">' +
+                    '<i data-lucide="file-spreadsheet" style="width:14px;height:14px;"></i> Buka Sheet</a>';
+            } else {
+                sheetHtml = '<span style="color:#94a3b8;font-size:0.78rem;">-</span>';
+            }
+
+            var aksiCellHtml =
+                '<div style="display:flex;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;">' +
+                '<button class="btn btn-sm btn-outline" onclick="koreksiGformSheet(\'' + a.id + '\')" style="background:#f5f3ff;border:1px solid #ddd6fe;color:#7c3aed;padding:6px 10px;border-radius:8px;font-size:0.78rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;cursor:pointer;min-height:36px;" title="Koreksi ulang sheet Hasil Koreksi secara otomatis">' +
+                '<i data-lucide="sparkles" style="width:13px;height:13px;"></i> Koreksi Sheet</button>' +
+                '<button class="btn btn-sm btn-primary" onclick="tarikNilaiGformKePenilaian(\'' + a.id + '\')" style="background:linear-gradient(135deg,#3b82f6,#2563eb);border:none;padding:6px 10px;border-radius:8px;font-size:0.78rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;cursor:pointer;box-shadow:0 2px 6px rgba(37,99,235,0.2);min-height:36px;" title="Tarik nilai dari spreadsheet ini langsung ke menu Input Penilaian">' +
+                '<i data-lucide="download-cloud" style="width:13px;height:13px;"></i> Tarik ke Rapor</button>' +
+                '</div>';
+
+            return '<tr>' +
+                '<td style="text-align:center;">' + (i + 1) + '</td>' +
+                '<td><div style="font-weight:700;color:#1e293b;">' + escHtml(a.judul || '-') + '</div><div style="font-size:0.78rem;color:#64748b;">Pembuat: ' + escHtml(a.created_by_name || 'Guru') + '</div></td>' +
+                '<td>' + escHtml(a.mata_pelajaran || '-') + '</td>' +
+                '<td>' + escHtml(a.kelas || '-') + '</td>' +
+                '<td>' + escHtml(a.tipe_ujian || '-') + '</td>' +
+                '<td>' + statusBadge + '</td>' +
+                '<td style="text-align:center;">' + linkGformHtml + '</td>' +
+                '<td style="text-align:center;">' + sheetHtml + '</td>' +
+                '<td style="text-align:center;">' + aksiCellHtml + '</td>' +
+                '</tr>';
+        }).join('');
+
+        if (window.lucide) lucide.createIcons();
+    } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:2rem;color:var(--danger)">Gagal: ' + e.message + '</td></tr>';
+    }
+}
+
+// --- Fungsi Pemicu Koreksi Otomatis Spreadsheet ke Server Google Apps Script ---
+async function koreksiGformSheet(asesmenId) {
+    if (!asesmenId || !supabaseClient) return;
+    showGlobalLoader('Meminta server Google mengoreksi Spreadsheet...');
+    try {
+        const { data: asm, error: errAsm } = await supabaseClient
+            .from('asesmen')
+            .select('*')
+            .eq('id', asesmenId)
+            .single();
+        if (errAsm) throw errAsm;
+
+        var sheetUrl = asm.google_sheet_url;
+        if (!sheetUrl) {
+            sheetUrl = prompt('Asesmen ini belum memiliki URL Spreadsheet tercatat. Silakan masukkan Link Google Sheets:');
+            if (!sheetUrl) {
+                hideGlobalLoader();
+                return;
+            }
+            sheetUrl = sheetUrl.trim();
+            await supabaseClient.from('asesmen').update({ google_sheet_url: sheetUrl }).eq('id', asesmenId);
+        }
+
+        var fileIdMatch = sheetUrl.match(/\/d\/([a-zA-Z0-9-_]+)/);
+        if (!fileIdMatch) {
+            throw new Error('Link Google Sheets tidak valid. Pastikan format https://docs.google.com/spreadsheets/d/...');
+        }
+        var fileId = fileIdMatch[1];
+
+        var gasUrl = await _getGasUrl();
+        if (!gasUrl) {
+            throw new Error('URL Google Apps Script belum dikonfigurasi di master settings.');
+        }
+
+        var res = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+                action: 'regrade',
+                sheet_id: fileId,
+                asesmen_id: asesmenId
+            })
+        });
+
+        var resText = await res.text();
+        var json = {};
+        try { json = JSON.parse(resText); } catch (e) {}
+
+        hideGlobalLoader();
+
+        if (json.status === 'success' || (res.ok && resText.indexOf('success') !== -1)) {
+            var modalHtml = '<div style="text-align:left;line-height:1.6;">' +
+                '<p style="color:#059669;font-weight:700;margin-bottom:8px;font-size:0.95rem;">✅ Berhasil! Jawaban siswa telah dikoreksi.</p>' +
+                '<p style="font-size:0.88rem;color:#475569;margin-bottom:1rem;">Sheet <b>Hasil Koreksi</b> pada Spreadsheet telah berhasil dihitung dengan rincian status Benar, Salah, dan Nilai Akhir per siswa.</p>' +
+                '<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">' +
+                '<a href="' + escAttr(sheetUrl) + '" target="_blank" class="btn btn-outline" style="min-height:44px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;"><i data-lucide="external-link" style="width:16px;height:16px;"></i> Buka Spreadsheet</a>' +
+                '<button class="btn btn-primary" onclick="closeNotifModal(); tarikNilaiGformKePenilaian(\'' + asesmenId + '\');" style="min-height:44px;background:#2563eb;"><i data-lucide="download-cloud" style="width:16px;height:16px;"></i> Langsung Tarik ke Rapor</button>' +
+                '</div>' +
+                '</div>';
+            showNotifModal('⚡ Koreksi Spreadsheet Selesai', modalHtml, 'success');
+            if (window.lucide) setTimeout(function () { lucide.createIcons(); }, 100);
+        } else {
+            throw new Error(json.message || resText || 'Server Google Apps Script gagal memperbarui sheet.');
+        }
+    } catch (err) {
+        hideGlobalLoader();
+        showToast('Gagal koreksi spreadsheet: ' + err.message, 'error');
+    }
+}
+
+// --- Fungsi Tarik Nilai dari Google Sheet ke Menu Input Penilaian ---
+async function tarikNilaiGformKePenilaian(asesmenId) {
+    if (!asesmenId || !supabaseClient) return;
+    showGlobalLoader('Memuat data asesmen & membaca Spreadsheet...');
+    try {
+        const { data: asm, error: errAsm } = await supabaseClient
+            .from('asesmen')
+            .select('*')
+            .eq('id', asesmenId)
+            .single();
+        if (errAsm) throw errAsm;
+
+        var sheetUrl = asm.google_sheet_url;
+        if (!sheetUrl) {
+            sheetUrl = prompt('Asesmen ini belum memiliki URL Spreadsheet tercatat. Silakan masukkan Link Google Sheets hasil ujian:');
+            if (!sheetUrl) {
+                hideGlobalLoader();
+                return;
+            }
+            sheetUrl = sheetUrl.trim();
+            await supabaseClient.from('asesmen').update({ google_sheet_url: sheetUrl }).eq('id', asesmenId);
+        }
+
+        var fileIdMatch = sheetUrl.match(/\/d\/([a-zA-Z0-9-_]+)/);
+        if (!fileIdMatch) {
+            throw new Error('Link Google Sheets tidak valid. Pastikan formatnya https://docs.google.com/spreadsheets/d/...');
+        }
+        var fileId = fileIdMatch[1];
+
+        var cacheBuster = '&_cb=' + Date.now();
+        var csvText = '';
+        var fetchSuccess = false;
+        var sheetSourceUsed = '';
+
+        // 1. Coba baca dari sheet "Hasil Koreksi" terlebih dahulu
+        try {
+            var res1 = await fetch('https://docs.google.com/spreadsheets/d/' + fileId + '/gviz/tq?tqx=out:csv&sheet=' + encodeURIComponent('Hasil Koreksi') + cacheBuster);
+            if (res1.ok) {
+                var t1 = await res1.text();
+                if (t1 && t1.indexOf('<!DOCTYPE') === -1 && t1.trim().length > 10) {
+                    var testRows1 = parseCSV(t1);
+                    if (testRows1.length > 1) {
+                        csvText = t1;
+                        fetchSuccess = true;
+                        sheetSourceUsed = 'Hasil Koreksi';
+                    }
+                }
+            }
+        } catch (e1) { }
+
+        // 2. Jika sheet Hasil Koreksi kosong atau belum terisi, otomatis baca dari sheet respon default (Jawaban Formulir 1 / gid=0)
+        if (!fetchSuccess) {
+            try {
+                var res2 = await fetch('https://docs.google.com/spreadsheets/d/' + fileId + '/export?format=csv&gid=0' + cacheBuster);
+                if (res2.ok) {
+                    var t2 = await res2.text();
+                    if (t2 && t2.indexOf('<!DOCTYPE') === -1 && t2.trim().length > 10) {
+                        var testRows2 = parseCSV(t2);
+                        if (testRows2.length > 1) {
+                            csvText = t2;
+                            fetchSuccess = true;
+                            sheetSourceUsed = 'Jawaban Formulir 1';
+                        }
+                    }
+                }
+            } catch (e2) { }
+        }
+
+        // Coba pemicu regrade ke GAS secara asynchronous agar sheet Hasil Koreksi terisi di Google Drive
+        try {
+            var gasUrl = await _getGasUrl();
+            if (gasUrl) {
+                fetch(gasUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ action: 'regrade', sheet_id: fileId, asesmen_id: asesmenId })
+                }).catch(function() {});
+            }
+        } catch(errGas) { }
+
+        if (!fetchSuccess || !csvText.trim()) {
+            throw new Error('Spreadsheet masih kosong atau belum dapat diakses. Pastikan minimal 1 siswa sudah mengirim jawaban ujian dan Spreadsheet diset akses "Siapa saja yang memiliki link: Pelihat" (Viewer).');
+        }
+
+        var rows = parseCSV(csvText);
+        if (rows.length <= 1) {
+            throw new Error('Belum ada data tanggapan siswa di Spreadsheet.');
+        }
+
+        var headers = rows[0].map(function(h) { return (h || '').trim().toLowerCase(); });
+        var idxNama = headers.findIndex(function(h) { return h === 'nama' || h === 'nama lengkap' || h.indexOf('nama') !== -1; });
+        var idxNilaiAkhir = headers.findIndex(function(h) {
+            return h === 'nilai akhir keseluruhan' || h === 'nilai akhir' || h === 'skor' || h === 'score' || h === 'nilai' || h === 'total poin pg';
+        });
+
+        if (idxNama === -1) {
+            throw new Error('Kolom "Nama" atau "Nama Lengkap" tidak ditemukan di Spreadsheet.');
+        }
+
+        // Ambil data siswa di kelas asesmen ini
+        var kelasNama = asm.kelas || '';
+        const { data: masterKelasData } = await supabaseClient.from('master_kelas').select('id, nama_kelas').ilike('nama_kelas', '%' + kelasNama + '%').limit(1);
+        var kelasId = masterKelasData && masterKelasData[0] ? masterKelasData[0].id : null;
+
+        // Ambil mapel ID
+        var mapelNama = asm.mata_pelajaran || '';
+        const { data: masterMapelData } = await supabaseClient.from('master_mapel').select('id, nama_mapel').ilike('nama_mapel', '%' + mapelNama + '%').limit(1);
+        var mapelId = masterMapelData && masterMapelData[0] ? masterMapelData[0].id : null;
+
+        var siswaList = [];
+        if (kelasId) {
+            const { data: sData } = await supabaseClient.from('siswa').select('id, nama_lengkap, nisn, kelas_id').eq('kelas_id', kelasId);
+            siswaList = sData || [];
+        }
+
+        var hasilRows = [];
+        for (var r = 1; r < rows.length; r++) {
+            var rowData = rows[r];
+            var rawNama = (rowData[idxNama] || '').trim();
+            if (!rawNama) continue;
+
+            var rawNilai = idxNilaiAkhir !== -1 ? rowData[idxNilaiAkhir] : 0;
+            var cleanNilai = 0;
+            if (typeof rawNilai === 'string' && rawNilai.indexOf('/') !== -1) {
+                cleanNilai = parseFloat(rawNilai.split('/')[0].trim()) || 0;
+            } else {
+                cleanNilai = parseFloat(rawNilai) || 0;
+            }
+
+            var matchedSiswa = siswaList.find(function(s) {
+                var sNama = (s.nama_lengkap || '').toLowerCase().trim();
+                var rNama = rawNama.toLowerCase().trim();
+                return sNama === rNama || rNama.indexOf(sNama) !== -1 || sNama.indexOf(rNama) !== -1;
+            });
+
+            hasilRows.push({
+                nama_sheet: rawNama,
+                nilai: Math.round(cleanNilai),
+                siswa_id: matchedSiswa ? matchedSiswa.id : null,
+                siswa_nama: matchedSiswa ? matchedSiswa.nama_lengkap : rawNama,
+                matched: !!matchedSiswa
+            });
+        }
+
+        hideGlobalLoader();
+
+        if (hasilRows.length === 0) {
+            showToast('Tidak ada data jawaban siswa yang ditemukan di spreadsheet.', 'warning');
+            return;
+        }
+
+        // Tampilkan Modal Pratinjau dan Konfirmasi Pengiriman ke Input Penilaian
+        showTarikNilaiGformModal(asm, hasilRows, kelasId, mapelId);
+
+    } catch (e) {
+        hideGlobalLoader();
+        showToast('Gagal menarik nilai: ' + e.message, 'error');
+    }
+}
+
+// Modal pratinjau hasil tarik nilai Google Sheet
+function showTarikNilaiGformModal(asm, hasilRows, kelasId, mapelId) {
+    window._tarikGformState = {
+        asm: asm,
+        hasilRows: hasilRows,
+        kelasId: kelasId,
+        mapelId: mapelId
+    };
+
+    var matchedCount = hasilRows.filter(function(r) { return r.matched; }).length;
+    var defaultTipe = (asm.tipe_ujian || 'STS').toUpperCase();
+
+    var trRows = hasilRows.map(function(r, idx) {
+        var matchBadge = r.matched
+            ? '<span style="color:#059669;font-weight:700;font-size:0.78rem;"><i data-lucide="check" style="width:12px;height:12px;"></i> Cocok</span>'
+            : '<span style="color:#ef4444;font-weight:700;font-size:0.78rem;">Nama Tidak Dikenali</span>';
+
+        return '<tr>' +
+            '<td style="text-align:center;">' + (idx + 1) + '</td>' +
+            '<td><strong>' + escHtml(r.nama_sheet) + '</strong>' + (r.matched && r.siswa_nama !== r.nama_sheet ? '<div style="font-size:0.75rem;color:#64748b;">(Data: ' + escHtml(r.siswa_nama) + ')</div>' : '') + '</td>' +
+            '<td style="text-align:center;">' + matchBadge + '</td>' +
+            '<td style="text-align:center;font-weight:800;color:#2563eb;font-size:1rem;">' + r.nilai + '</td>' +
+            '</tr>';
+    }).join('');
+
+    var html = '<div style="text-align:left;">' +
+        '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:1rem;margin-bottom:1rem;">' +
+        '<div style="font-weight:800;color:#166534;margin-bottom:4px;">📊 ' + escHtml(asm.judul) + '</div>' +
+        '<div style="font-size:0.83rem;color:#15803d;display:flex;gap:15px;flex-wrap:wrap;">' +
+        '<span>Mapel: <strong>' + escHtml(asm.mata_pelajaran || '-') + '</strong></span>' +
+        '<span>Kelas: <strong>' + escHtml(asm.kelas || '-') + '</strong></span>' +
+        '<span>Total Respon: <strong>' + hasilRows.length + ' siswa</strong></span>' +
+        '<span>Terverifikasi: <strong>' + matchedCount + ' siswa</strong></span>' +
+        '</div>' +
+        '</div>' +
+
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:1rem;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid #e2e8f0;">' +
+        '<div>' +
+        '<label style="display:block;font-size:0.78rem;font-weight:700;color:#475569;margin-bottom:4px;">Target Kolom Penilaian:</label>' +
+        '<select id="tarikGformTipeSelect" class="form-input" style="width:100%;padding:6px 10px;font-size:0.85rem;border-radius:8px;">' +
+        '<option value="STS"' + (defaultTipe === 'STS' ? ' selected' : '') + '>STS (Sumatif Tengah Semester)</option>' +
+        '<option value="SAS"' + (defaultTipe === 'SAS' ? ' selected' : '') + '>SAS (Sumatif Akhir Semester)</option>' +
+        '<option value="SAT"' + (defaultTipe === 'SAT' ? ' selected' : '') + '>SAT (Sumatif Akhir Tahun)</option>' +
+        '<option value="SAJ"' + (defaultTipe === 'SAJ' ? ' selected' : '') + '>SAJ (Sumatif Akhir Jenjang)</option>' +
+        '</select>' +
+        '</div>' +
+        '<div>' +
+        '<label style="display:block;font-size:0.78rem;font-weight:700;color:#475569;margin-bottom:4px;">Semester:</label>' +
+        '<select id="tarikGformSemesterSelect" class="form-input" style="width:100%;padding:6px 10px;font-size:0.85rem;border-radius:8px;">' +
+        '<option value="1">Semester 1 (Ganjil)</option>' +
+        '<option value="2">Semester 2 (Genap)</option>' +
+        '</select>' +
+        '</div>' +
+        '</div>' +
+
+        '<div style="max-height:280px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:1rem;">' +
+        '<table class="dash-table" style="margin:0;">' +
+        '<thead>' +
+        '<tr>' +
+        '<th style="width:40px">No</th>' +
+        '<th>Nama Siswa (Sheet)</th>' +
+        '<th style="width:120px;text-align:center;">Status</th>' +
+        '<th style="width:90px;text-align:center;">Nilai</th>' +
+        '</tr>' +
+        '</thead>' +
+        '<tbody>' + trRows + '</tbody>' +
+        '</table>' +
+        '</div>' +
+
+        '<div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">' +
+        '<button class="btn btn-outline" onclick="closeNotifModal()" style="min-height:44px;"><i data-lucide="x" style="width:15px;height:15px;"></i> Batal</button>' +
+        '<button class="btn btn-primary" onclick="eksekusiSimpanNilaiGform()" style="background:#059669;border-color:#059669;font-weight:700;min-height:44px;">' +
+        '<i data-lucide="check-circle" style="width:16px;height:16px;"></i> Simpan Nilai ke Rapor</button>' +
+        '</div>' +
+        '</div>';
+
+    showNotifModal('📥 Rekap Nilai Google Form', html, 'info');
+    if (window.lucide) setTimeout(function () { lucide.createIcons(); }, 100);
+}
+
+// Eksekusi penyimpanan nilai ke nilai_akademik
+async function eksekusiSimpanNilaiGform() {
+    var state = window._tarikGformState;
+    if (!state || !state.hasilRows) return;
+
+    var tipeSelect = document.getElementById('tarikGformTipeSelect');
+    var semSelect = document.getElementById('tarikGformSemesterSelect');
+    var tipe = tipeSelect ? tipeSelect.value : 'STS';
+    var semester = semSelect ? semSelect.value : '1';
+
+    var validData = state.hasilRows.filter(function(r) { return r.matched && r.siswa_id; });
+    if (validData.length === 0) {
+        showToast('Tidak ada siswa yang cocok dengan data sekolah.', 'warning');
+        return;
+    }
+
+    closeNotifModal();
+    showGlobalLoader('Menyimpan ' + validData.length + ' nilai siswa ke Input Penilaian...');
+
+    try {
+        var tahun = (typeof currentTahunAjaran !== 'undefined' && currentTahunAjaran) ? currentTahunAjaran : '2026/2027';
+
+        var queryEx = supabaseClient.from('nilai_akademik')
+            .select('*')
+            .eq('semester', semester);
+        if (state.kelasId) queryEx = queryEx.eq('kelas_id', state.kelasId);
+        if (state.mapelId) queryEx = queryEx.eq('mapel_id', state.mapelId);
+
+        const { data: existingData } = await queryEx;
+        var existingDict = {};
+        if (existingData) {
+            existingData.forEach(function(d) { existingDict[d.siswa_id] = d; });
+        }
+
+        var payload = [];
+        validData.forEach(function(vd) {
+            var exDb = existingDict[vd.siswa_id];
+            var item = {
+                tahun_pelajaran: tahun,
+                semester: semester,
+                kelas_id: state.kelasId,
+                mapel_id: state.mapelId,
+                siswa_id: vd.siswa_id,
+                nilai_sts: exDb ? exDb.nilai_sts : null,
+                nilai_sas: exDb ? exDb.nilai_sas : null,
+                nilai_saj: exDb ? exDb.nilai_saj : null,
+                nilai_sat: exDb ? exDb.nilai_sat : null,
+                updated_at: new Date().toISOString()
+            };
+
+            if (tipe === 'STS') item.nilai_sts = vd.nilai;
+            if (tipe === 'SAS') item.nilai_sas = vd.nilai;
+            if (tipe === 'SAJ') item.nilai_saj = vd.nilai;
+            if (tipe === 'SAT') item.nilai_sat = vd.nilai;
+
+            payload.push(item);
+        });
+
+        const { error: errUpsert } = await supabaseClient.from('nilai_akademik').upsert(payload, {
+            onConflict: 'tahun_pelajaran, semester, kelas_id, mapel_id, siswa_id'
+        });
+        if (errUpsert) throw errUpsert;
+
+        hideGlobalLoader();
+        showToast('✅ Berhasil menyimpan ' + payload.length + ' nilai ke menu Input Penilaian (' + tipe + ')!', 'success');
+
+    } catch (e) {
+        hideGlobalLoader();
+        showToast('Gagal menyimpan nilai: ' + e.message, 'error');
+    }
+}
+
+
+
 // --- Admin Review Modal (Quality Control Soal sebelum Terbit) ---
 async function openAdminReviewModal(id) {
     showGlobalLoader('Memuat detail soal untuk diverifikasi...');
@@ -6096,6 +6589,7 @@ async function openAdminReviewModal(id) {
             '</div>' +
             '<div class="admin-review-footer-right">' +
             '<button class="btn btn-outline admin-review-btn-revisi" style="color:#ef4444; border-color:#fca5a5;" onclick="promptAdminRevision(\'' + asm.id + '\')"><i data-lucide="undo-2" style="width:15px;height:15px;"></i> <span>Minta Revisi Guru</span></button>' +
+            '<button class="btn btn-outline" style="color:#ea580c; border-color:#fdba74;" onclick="generateGoogleFormFromAsesmen(\'' + asm.id + '\')"><i data-lucide="file-plus-2" style="width:15px;height:15px;"></i> <span>Buat Google Form</span></button>' +
             '<button class="btn btn-primary admin-review-btn-publish" style="background:#059669; border-color:#059669; box-shadow:0 4px 12px rgba(5,150,105,0.25);" onclick="adminPublishFromReview(\'' + asm.id + '\')"><i data-lucide="check-circle" style="width:16px;height:16px;"></i> <span>Verifikasi & Terbitkan ke CBT</span></button>' +
             '</div>';
 
@@ -6608,7 +7102,7 @@ async function loadSoalUjian() {
                     tutupInfo +
                     '  </div>' +
                     '</div>' +
-                    (currentRole === 'siswa' ? ctaBtn : '<div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-top:.8rem;"><button onclick="openMonitorCbt(\'' + a.id + '\')" class="btn btn-sm" style="flex:1;background:linear-gradient(135deg,#0284c7,#0369a1);color:white;border:none;border-radius:10px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px;padding:.65rem;box-shadow:0 3px 10px rgba(2,132,199,.2);min-width:140px;"><i data-lucide="radio" style="width:15px;height:15px;"></i> Monitor & Token</button><div style="flex:1;min-width:140px;">' + ctaBtn + '</div></div>') +
+                    ctaBtn +
                     '</div>';
             }).join('');
             if (window.lucide) lucide.createIcons();
@@ -8017,6 +8511,240 @@ function showPublishChoiceModal(judul) {
 async function publishToGoogleForm() {
     showToast('Fitur Google Form sudah dinonaktifkan. Mengalihkan ke CBT Native...', 'info');
     await publishToCbtNative();
+}
+
+// ============================================================
+// GOOGLE FORM GENERATOR — Buat Google Form dari Asesmen
+// ============================================================
+
+/**
+ * Generate Google Form dari asesmen yang ada di Review & Draft.
+ * TIDAK mengubah status asesmen — soal tetap aman di draft.
+ * @param {string} asesmenId - UUID asesmen
+ */
+async function generateGoogleFormFromAsesmen(asesmenId) {
+    if (!asesmenId || !supabaseClient) {
+        showToast('ID asesmen tidak valid.', 'error');
+        return;
+    }
+
+    showGlobalLoader('Membuat Google Form dari soal asesmen...');
+    try {
+        // 1. Ambil data asesmen
+        const { data: asm, error: err1 } = await supabaseClient
+            .from('asesmen')
+            .select('*')
+            .eq('id', asesmenId)
+            .single();
+        if (err1) throw err1;
+
+        // 2. Ambil semua soal
+        const { data: soalList, error: err2 } = await supabaseClient
+            .from('asesmen_soal')
+            .select('*')
+            .eq('asesmen_id', asesmenId)
+            .order('nomor_soal', { ascending: true });
+        if (err2) throw err2;
+
+        if (!soalList || soalList.length === 0) {
+            showToast('Asesmen ini belum memiliki soal!', 'warning');
+            return;
+        }
+
+        // 3. Dapatkan GAS URL
+        var gasUrl;
+        try {
+            gasUrl = await _getGasUrl();
+        } catch (gasErr) {
+            // GAS tidak dikonfigurasi — tampilkan fallback
+            hideGlobalLoader();
+            showGoogleFormFallbackModal(asm, soalList);
+            return;
+        }
+
+        // 4. Siapkan payload soal
+        var bobotPG = asm.bobot_pg || 1;
+        var bobotEssay = asm.bobot_essay || 1;
+        var soalPayload = soalList.map(function (s, idx) {
+            return {
+                nomor: s.nomor_soal || (idx + 1),
+                tipe_soal: s.tipe_soal || 'pg',
+                naskah_soal: s.naskah_soal || '',
+                opsi_a: s.opsi_a || '',
+                opsi_b: s.opsi_b || '',
+                opsi_c: s.opsi_c || '',
+                opsi_d: s.opsi_d || '',
+                opsi_e: s.opsi_e || '',
+                kunci_jawaban: s.kunci_jawaban || '',
+                gambar_url: s.gambar_url || '',
+                bobot: s.tipe_soal === 'pg' ? bobotPG : bobotEssay
+            };
+        });
+
+        // 5. Kirim ke Google Apps Script
+        var res = await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+                action: 'create_form',
+                judul: asm.judul || 'Ujian',
+                mapel: asm.mata_pelajaran || '',
+                kelas: asm.kelas || '',
+                tipe_ujian: asm.tipe_ujian || '',
+                durasi: asm.waktu_menit || 0,
+                soal: soalPayload
+            })
+        });
+
+        var result = await res.json();
+
+        if (result.status !== 'success') {
+            throw new Error(result.message || 'Gagal membuat Google Form dari GAS.');
+        }
+
+        // 6. Simpan URL ke database (TANPA mengubah status asesmen)
+        var updatePayload = {
+            google_form_url: result.formUrl,
+            google_form_edit_url: result.editUrl || null,
+            updated_at: new Date().toISOString()
+        };
+        if (result.sheetUrl) {
+            updatePayload.google_sheet_url = result.sheetUrl;
+        }
+
+        await supabaseClient.from('asesmen').update(updatePayload).eq('id', asesmenId);
+
+        hideGlobalLoader();
+
+        // 7. Tampilkan modal salin link
+        showGoogleFormLinkModal(result.formUrl, result.editUrl, asm.judul, result.sheetUrl);
+
+        // 8. Refresh tabel Review & Draft
+        if (typeof loadReviewDraftList === 'function') loadReviewDraftList();
+
+    } catch (e) {
+        hideGlobalLoader();
+        showToast('Gagal membuat Google Form: ' + e.message, 'error');
+        console.error('generateGoogleFormFromAsesmen error:', e);
+    }
+}
+
+/**
+ * Tampilkan modal dengan link Google Form + tombol salin untuk WA
+ */
+function showGoogleFormLinkModal(formUrl, editUrl, judul, sheetUrl) {
+    var waText = '📋 *' + (judul || 'Ujian') + '*\n\nSilakan kerjakan ujian melalui link berikut:\n' + formUrl + '\n\nSelamat mengerjakan! 💪';
+    var waEncoded = encodeURIComponent(waText);
+
+    var html = '<div style="text-align:center;padding:1rem 0;">' +
+        '<div style="font-size:2.5rem;margin-bottom:.5rem;">✅</div>' +
+        '<h3 style="color:#059669;margin:0 0 .5rem 0;font-size:1.1rem;">Google Form Berhasil Dibuat!</h3>' +
+        '<p style="color:#64748b;font-size:.85rem;margin:0 0 1.2rem 0;">Link ini dapat dibagikan kepada siswa via WhatsApp sebagai cadangan jika terjadi kendala CBT.</p>' +
+        '</div>' +
+
+        '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:1rem;margin-bottom:1rem;">' +
+        '<label style="font-size:.78rem;color:#64748b;font-weight:600;display:block;margin-bottom:6px;">Link Google Form Siswa (Siap Share ke WA):</label>' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+        '<input type="text" id="gformLinkInput" value="' + escAttr(formUrl) + '" readonly style="flex:1;min-width:0;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:.85rem;background:#fff;color:#1e293b;" />' +
+        '<button onclick="copyGformLink()" class="btn btn-primary" style="padding:8px 16px;border-radius:8px;font-size:.82rem;white-space:nowrap;min-height:44px;">' +
+        '<i data-lucide="copy" style="width:14px;height:14px;"></i> Salin Link</button>' +
+        '</div>' +
+        '</div>' +
+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:1rem;">' +
+        '<a href="https://wa.me/?text=' + waEncoded + '" target="_blank" class="btn" style="background:#25D366;color:white;border:none;padding:10px 20px;border-radius:10px;font-size:.85rem;font-weight:700;display:inline-flex;align-items:center;gap:6px;text-decoration:none;min-height:48px;">' +
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z"/><path d="M12 0C5.373 0 0 5.373 0 12c0 2.126.553 4.121 1.521 5.857L.058 23.65a.5.5 0 00.611.611l5.793-1.463A11.94 11.94 0 0012 24c6.627 0 12-5.373 12-12S18.627 0 12 0zm0 22c-1.993 0-3.868-.559-5.47-1.527l-.383-.228-3.433.867.882-3.433-.228-.383A9.966 9.966 0 012 12C2 6.477 6.477 2 12 2s10 4.477 10 10-4.477 10-10 10z"/></svg>' +
+        ' Bagikan via WhatsApp</a>' +
+        '</div>' +
+
+        '<div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;font-size:.82rem;">' +
+        (sheetUrl ? '<a href="' + escAttr(sheetUrl) + '" target="_blank" style="color:#059669;display:inline-flex;align-items:center;gap:4px;font-weight:700;"><i data-lucide="file-spreadsheet" style="width:14px;height:14px;"></i> Buka Spreadsheet Hasil Koreksi</a>' : '') +
+        (editUrl ? '<a href="' + escAttr(editUrl) + '" target="_blank" style="color:#2563eb;display:inline-flex;align-items:center;gap:4px;font-weight:700;"><i data-lucide="edit" style="width:14px;height:14px;"></i> Edit Form di Google Drive</a>' : '') +
+        '</div>';
+
+    showNotifModal('🔗 Link Google Form Siap!', html, 'success');
+    if (window.lucide) setTimeout(function () { lucide.createIcons(); }, 100);
+}
+
+/**
+ * Salin link Google Form ke clipboard
+ */
+function copyGformLink() {
+    var input = document.getElementById('gformLinkInput');
+    if (input) {
+        input.select();
+        input.setSelectionRange(0, 99999);
+        navigator.clipboard.writeText(input.value).then(function () {
+            showToast('✅ Link Google Form berhasil disalin! Siap dibagikan ke WhatsApp.', 'success');
+        }).catch(function () {
+            document.execCommand('copy');
+            showToast('✅ Link berhasil disalin!', 'success');
+        });
+    }
+}
+
+/**
+ * Fallback jika GAS tidak dikonfigurasi — tampilkan soal dalam format yang bisa di-copy manual
+ */
+function showGoogleFormFallbackModal(asm, soalList) {
+    var text = '📋 ' + (asm.judul || 'Ujian') + '\n';
+    text += 'Mapel: ' + (asm.mata_pelajaran || '-') + ' | Kelas: ' + (asm.kelas || '-') + '\n\n';
+
+    soalList.forEach(function (s, i) {
+        text += (i + 1) + '. ' + (s.naskah_soal || '-') + '\n';
+        if (s.tipe_soal === 'pg') {
+            if (s.opsi_a) text += '   A. ' + s.opsi_a + '\n';
+            if (s.opsi_b) text += '   B. ' + s.opsi_b + '\n';
+            if (s.opsi_c) text += '   C. ' + s.opsi_c + '\n';
+            if (s.opsi_d) text += '   D. ' + s.opsi_d + '\n';
+            if (s.opsi_e) text += '   E. ' + s.opsi_e + '\n';
+            text += '   Kunci: ' + (s.kunci_jawaban || '-') + '\n';
+        } else {
+            text += '   (Essay) Kunci: ' + (s.kunci_jawaban || '-') + '\n';
+        }
+        text += '\n';
+    });
+
+    var html = '<div style="text-align:center;padding:.5rem 0 1rem;">' +
+        '<div style="font-size:2rem;margin-bottom:.5rem;">⚠️</div>' +
+        '<h3 style="color:#d97706;margin:0 0 .5rem 0;font-size:1rem;">Google Apps Script Belum Dikonfigurasi</h3>' +
+        '<p style="color:#64748b;font-size:.82rem;margin:0 0 1rem 0;">Untuk membuat Google Form otomatis, konfigurasikan GAS URL di menu Buat Soal Asesmen &gt; Konfigurasi.<br>Sebagai alternatif, salin teks soal di bawah ini dan buat Google Form secara manual:</p>' +
+        '</div>' +
+        '<textarea id="gformFallbackText" readonly style="width:100%;height:250px;padding:12px;border:1px solid #e2e8f0;border-radius:10px;font-family:monospace;font-size:.82rem;line-height:1.5;resize:vertical;background:#f8fafc;">' + escHtml(text) + '</textarea>' +
+        '<div style="text-align:center;margin-top:.75rem;">' +
+        '<button onclick="document.getElementById(\'gformFallbackText\').select();document.execCommand(\'copy\');showToast(\'✅ Teks soal berhasil disalin!\',\'success\');" class="btn btn-primary" style="padding:10px 20px;border-radius:10px;font-size:.85rem;min-height:44px;">' +
+        '<i data-lucide="copy" style="width:14px;height:14px;"></i> Salin Semua Teks Soal</button>' +
+        '</div>';
+
+    showNotifModal('Ekspor Soal ke Teks', html, 'warning');
+    if (window.lucide) setTimeout(function () { lucide.createIcons(); }, 100);
+}
+
+/**
+ * Tampilkan link Google Form yang sudah ada (dari database)
+ */
+async function showExistingGoogleFormLink(asesmenId) {
+    if (!asesmenId || !supabaseClient) return;
+    showGlobalLoader('Memuat link Google Form...');
+    try {
+        const { data: asm, error } = await supabaseClient
+            .from('asesmen')
+            .select('judul, google_form_url, google_form_edit_url, google_sheet_url')
+            .eq('id', asesmenId)
+            .single();
+        if (error) throw error;
+
+        if (asm && asm.google_form_url) {
+            hideGlobalLoader();
+            showGoogleFormLinkModal(asm.google_form_url, asm.google_form_edit_url, asm.judul, asm.google_sheet_url);
+        } else {
+            hideGlobalLoader();
+            showToast('Google Form belum dibuat untuk asesmen ini. Klik "Buat Google Form" terlebih dahulu.', 'info');
+        }
+    } catch (e) {
+        hideGlobalLoader();
+        showToast('Gagal memuat link: ' + e.message, 'error');
+    }
 }
 
 async function publishToCbtNative() {
