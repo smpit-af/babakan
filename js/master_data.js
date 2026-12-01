@@ -2951,21 +2951,87 @@ function populateMapelIdDropdown(selectId, selectedVal) {
     });
 }
 
-var penilaianState = { currentKkm: 0 };
+var penilaianState = {
+    currentKkm: 0,
+    loadedTahun: '',
+    loadedSemester: '',
+    loadedKelasId: '',
+    loadedMapelId: ''
+};
+
+function _isValidUuid(val) {
+    return typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim());
+}
+
+function _getValidatedPenilaianContext() {
+    var elTahun = document.getElementById('filterPenilaianTahun');
+    var elSemester = document.getElementById('filterPenilaianSemester');
+    var elKelas = document.getElementById('filterPenilaianKelas');
+    var elMapel = document.getElementById('filterPenilaianMapel');
+
+    var filterTahun = elTahun ? elTahun.value.trim() : '';
+    var filterSemester = elSemester ? elSemester.value.trim() : '';
+    var filterKelas = elKelas ? elKelas.value.trim() : '';
+    var filterMapel = elMapel ? elMapel.value.trim() : '';
+
+    // Pulihkan konteks tabel yang sedang aktif jika dropdown ter-reset kosong
+    if (!filterKelas && _isValidUuid(penilaianState.loadedKelasId)) {
+        filterKelas = penilaianState.loadedKelasId;
+        if (elKelas) elKelas.value = filterKelas;
+    }
+    if (!filterMapel && _isValidUuid(penilaianState.loadedMapelId)) {
+        filterMapel = penilaianState.loadedMapelId;
+        if (elMapel) elMapel.value = filterMapel;
+    }
+    if ((!filterTahun || filterTahun === 'Belum diatur') && penilaianState.loadedTahun) {
+        filterTahun = penilaianState.loadedTahun;
+        if (elTahun) elTahun.value = filterTahun;
+    }
+    if (!filterSemester && penilaianState.loadedSemester) {
+        filterSemester = penilaianState.loadedSemester;
+        if (elSemester) elSemester.value = filterSemester;
+    }
+
+    if (!filterTahun || filterTahun === 'Belum diatur' || !filterSemester || !_isValidUuid(filterKelas) || !_isValidUuid(filterMapel)) {
+        showToast('Pastikan Tahun Aktif, Semester, Kelas, dan Mata Pelajaran telah dipilih lalu klik Tampilkan Siswa!', 'warning');
+        return null;
+    }
+
+    if (
+        (penilaianState.loadedKelasId && filterKelas !== penilaianState.loadedKelasId) ||
+        (penilaianState.loadedMapelId && filterMapel !== penilaianState.loadedMapelId) ||
+        (penilaianState.loadedSemester && filterSemester !== penilaianState.loadedSemester)
+    ) {
+        showToast('Filter Kelas/Mapel/Semester berubah. Klik "Tampilkan Siswa" terlebih dahulu sebelum memproses nilai!', 'warning');
+        return null;
+    }
+
+    return {
+        tahun: filterTahun,
+        semester: filterSemester,
+        kelasId: filterKelas,
+        mapelId: filterMapel
+    };
+}
 
 async function loadPenilaianTable() {
-    var filterTahun = document.getElementById('filterPenilaianTahun').value;
-    var filterSemester = document.getElementById('filterPenilaianSemester').value;
-    var filterKelas = document.getElementById('filterPenilaianKelas').value;
-    var filterMapel = document.getElementById('filterPenilaianMapel').value;
+    var filterTahun = (document.getElementById('filterPenilaianTahun').value || '').trim();
+    var filterSemester = (document.getElementById('filterPenilaianSemester').value || '').trim();
+    var filterKelas = (document.getElementById('filterPenilaianKelas').value || '').trim();
+    var filterMapel = (document.getElementById('filterPenilaianMapel').value || '').trim();
 
     var tbody = document.getElementById('penilaianTableBody');
     var btnSimpan = document.getElementById('btnSimpanNilaiSemua');
 
-    if (!filterTahun || filterTahun === 'Belum diatur' || !filterSemester || !filterKelas || !filterMapel) {
+    if (!filterTahun || filterTahun === 'Belum diatur' || !filterSemester || !_isValidUuid(filterKelas) || !_isValidUuid(filterMapel)) {
         showToast('Pastikan Tahun Aktif, Semester, Kelas, dan Mata Pelajaran telah terisi!', 'warning');
         return;
     }
+
+    penilaianState.loadedTahun = '';
+    penilaianState.loadedSemester = '';
+    penilaianState.loadedKelasId = '';
+    penilaianState.loadedMapelId = '';
 
     tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;padding:2rem;color:var(--text-light)">Mencari data siswa...</td></tr>';
     btnSimpan.style.display = 'none';
@@ -3093,6 +3159,11 @@ async function loadPenilaianTable() {
         // Initial status calculation
         tbody.querySelectorAll('.val-sts').forEach(function (el) { calcRowStatus(el); });
 
+        penilaianState.loadedTahun = filterTahun;
+        penilaianState.loadedSemester = filterSemester;
+        penilaianState.loadedKelasId = filterKelas;
+        penilaianState.loadedMapelId = filterMapel;
+
         btnSimpan.style.display = 'inline-flex';
         document.getElementById('btnResetNilaiSemua').style.display = 'inline-flex';
         var btnPub = document.getElementById('btnPublikasikanNilaiSemua');
@@ -3159,23 +3230,22 @@ function calcRowStatus(el) {
 }
 
 async function resetSemuaNilai() {
-    var filterTahun = document.getElementById('filterPenilaianTahun').value;
-    var filterSemester = document.getElementById('filterPenilaianSemester').value;
-    var filterKelas = document.getElementById('filterPenilaianKelas').value;
-    var filterMapel = document.getElementById('filterPenilaianMapel').value;
-    var kelasNama = document.getElementById('filterPenilaianKelas').options[document.getElementById('filterPenilaianKelas').selectedIndex].text;
-    var mapelNama = document.getElementById('filterPenilaianMapel').options[document.getElementById('filterPenilaianMapel').selectedIndex].text;
+    var ctx = _getValidatedPenilaianContext();
+    if (!ctx) return;
 
-    if (!filterTahun || !filterSemester || !filterKelas || !filterMapel) return;
+    var kelasSel = document.getElementById('filterPenilaianKelas');
+    var mapelSel = document.getElementById('filterPenilaianMapel');
+    var kelasNama = (kelasSel && kelasSel.selectedIndex >= 0) ? kelasSel.options[kelasSel.selectedIndex].text : '-';
+    var mapelNama = (mapelSel && mapelSel.selectedIndex >= 0) ? mapelSel.options[mapelSel.selectedIndex].text : '-';
 
     showCustomConfirm('Reset Semua Nilai?', 'Perhatian: Tindakan ini akan <strong>MENGHAPUS SELURUH NILAI (STS, SAS, SAJ, SAT)</strong> kelas <strong>' + kelasNama + '</strong> pada mata pelajaran <strong>' + mapelNama + '</strong>. Apakah Anda yakin ingin mereset/mengosongkan form ini?', 'Ya, Kosongkan', async function () {
         try {
             const { error } = await supabaseClient.from('nilai_akademik')
                 .delete()
-                .eq('tahun_pelajaran', filterTahun)
-                .eq('semester', filterSemester)
-                .eq('kelas_id', filterKelas)
-                .eq('mapel_id', filterMapel);
+                .eq('tahun_pelajaran', ctx.tahun)
+                .eq('semester', ctx.semester)
+                .eq('kelas_id', ctx.kelasId)
+                .eq('mapel_id', ctx.mapelId);
 
             if (error) throw error;
 
@@ -3186,32 +3256,38 @@ async function resetSemuaNilai() {
 }
 
 async function saveSemuaNilai() {
-    var filterTahun = document.getElementById('filterPenilaianTahun').value;
-    var filterSemester = document.getElementById('filterPenilaianSemester').value;
-    var filterKelas = document.getElementById('filterPenilaianKelas').value;
-    var filterMapel = document.getElementById('filterPenilaianMapel').value;
+    var ctx = _getValidatedPenilaianContext();
+    if (!ctx) return;
+
+    var parseScore = function (val) {
+        if (val === '' || val === null || val === undefined) return null;
+        var parsed = parseInt(val, 10);
+        return isNaN(parsed) ? null : parsed;
+    };
 
     var trs = document.querySelectorAll('.tr-penilaian');
     var payload = [];
 
     trs.forEach(function (tr) {
-        var siswaId = tr.getAttribute('data-siswa');
-        var inputSts = tr.querySelector('.val-sts').value;
-        var inputSas = tr.querySelector('.val-sas').value;
-        var inputSaj = tr.querySelector('.val-saj').value;
-        var inputSat = tr.querySelector('.val-sat').value;
+        var siswaId = (tr.getAttribute('data-siswa') || '').trim();
+        if (!_isValidUuid(siswaId)) return;
+
+        var inputSts = tr.querySelector('.val-sts') ? tr.querySelector('.val-sts').value : '';
+        var inputSas = tr.querySelector('.val-sas') ? tr.querySelector('.val-sas').value : '';
+        var inputSaj = tr.querySelector('.val-saj') ? tr.querySelector('.val-saj').value : '';
+        var inputSat = tr.querySelector('.val-sat') ? tr.querySelector('.val-sat').value : '';
 
         if (inputSts !== '' || inputSas !== '' || inputSaj !== '' || inputSat !== '') {
             payload.push({
-                tahun_pelajaran: filterTahun,
-                semester: filterSemester,
-                kelas_id: filterKelas,
-                mapel_id: filterMapel,
+                tahun_pelajaran: ctx.tahun,
+                semester: ctx.semester,
+                kelas_id: ctx.kelasId,
+                mapel_id: ctx.mapelId,
                 siswa_id: siswaId,
-                nilai_sts: inputSts !== '' ? parseInt(inputSts) : null,
-                nilai_sas: inputSas !== '' ? parseInt(inputSas) : null,
-                nilai_saj: inputSaj !== '' ? parseInt(inputSaj) : null,
-                nilai_sat: inputSat !== '' ? parseInt(inputSat) : null,
+                nilai_sts: parseScore(inputSts),
+                nilai_sas: parseScore(inputSas),
+                nilai_saj: parseScore(inputSaj),
+                nilai_sat: parseScore(inputSat),
                 updated_at: new Date().toISOString()
             });
         }
@@ -3486,13 +3562,15 @@ function cetakPdfInputPenilaian() {
 }
 
 async function publikasikanNilaiSiswa(siswaId, namaLengkap) {
+    if (!_isValidUuid(siswaId)) {
+        showToast('ID siswa tidak valid!', 'error');
+        return;
+    }
     var tr = document.querySelector('.tr-penilaian[data-siswa="' + siswaId + '"]');
     if (!tr) return;
 
-    var filterTahun = document.getElementById('filterPenilaianTahun').value;
-    var filterSemester = document.getElementById('filterPenilaianSemester').value;
-    var filterKelas = document.getElementById('filterPenilaianKelas').value;
-    var filterMapel = document.getElementById('filterPenilaianMapel').value;
+    var ctx = _getValidatedPenilaianContext();
+    if (!ctx) return;
 
     var inputs = {
         'STS': tr.querySelector('.val-sts') ? tr.querySelector('.val-sts').value : '',
@@ -3501,21 +3579,22 @@ async function publikasikanNilaiSiswa(siswaId, namaLengkap) {
         'SAT': tr.querySelector('.val-sat') ? tr.querySelector('.val-sat').value : ''
     };
 
+    var publisherId = (typeof currentUser !== 'undefined' && currentUser && _isValidUuid(currentUser.id)) ? currentUser.id : null;
     var payload = [];
     Object.keys(inputs).forEach(function (tipe) {
         if (inputs[tipe] && inputs[tipe] !== '') {
             payload.push({
                 siswa_id: siswaId,
-                kelas_id: filterKelas,
-                mapel_id: filterMapel,
-                tahun_pelajaran: filterTahun,
-                semester: filterSemester,
+                kelas_id: ctx.kelasId,
+                mapel_id: ctx.mapelId,
+                tahun_pelajaran: ctx.tahun,
+                semester: ctx.semester,
                 tipe_asesmen: tipe,
                 benar_pg: 0,
                 total_poin_pg: 0,
                 poin_essay: 0,
                 nilai_akhir: parseFloat(inputs[tipe]),
-                dipublikasikan_oleh: currentUser.id
+                dipublikasikan_oleh: publisherId
             });
         }
     });
@@ -3537,17 +3616,18 @@ async function publikasikanNilaiSiswa(siswaId, namaLengkap) {
 }
 
 async function publikasikanSemuaNilaiLaporan() {
-    var filterTahun = document.getElementById('filterPenilaianTahun').value;
-    var filterSemester = document.getElementById('filterPenilaianSemester').value;
-    var filterKelas = document.getElementById('filterPenilaianKelas').value;
-    var filterMapel = document.getElementById('filterPenilaianMapel').value;
+    var ctx = _getValidatedPenilaianContext();
+    if (!ctx) return;
 
+    var publisherId = (typeof currentUser !== 'undefined' && currentUser && _isValidUuid(currentUser.id)) ? currentUser.id : null;
     var trs = document.querySelectorAll('.tr-penilaian');
     var payload = [];
     var siswaCount = 0;
 
     trs.forEach(function (tr) {
-        var siswaId = tr.getAttribute('data-siswa');
+        var siswaId = (tr.getAttribute('data-siswa') || '').trim();
+        if (!_isValidUuid(siswaId)) return;
+
         var inputs = {
             'STS': tr.querySelector('.val-sts') ? tr.querySelector('.val-sts').value : '',
             'SAS': tr.querySelector('.val-sas') ? tr.querySelector('.val-sas').value : '',
@@ -3561,16 +3641,16 @@ async function publikasikanSemuaNilaiLaporan() {
                 hasValue = true;
                 payload.push({
                     siswa_id: siswaId,
-                    kelas_id: filterKelas,
-                    mapel_id: filterMapel,
-                    tahun_pelajaran: filterTahun,
-                    semester: filterSemester,
+                    kelas_id: ctx.kelasId,
+                    mapel_id: ctx.mapelId,
+                    tahun_pelajaran: ctx.tahun,
+                    semester: ctx.semester,
                     tipe_asesmen: tipe,
                     benar_pg: 0,
                     total_poin_pg: 0,
                     poin_essay: 0,
                     nilai_akhir: parseFloat(inputs[tipe]),
-                    dipublikasikan_oleh: currentUser.id
+                    dipublikasikan_oleh: publisherId
                 });
             }
         });
@@ -5930,20 +6010,141 @@ async function fetchAsesmenSoalCounts(asesmenIds) {
     return countMap;
 }
 
-// --- Load Daftar Asesmen Aktif (Tab 1: Siap Uji di CBT) ---
-async function loadAsesmenList() {
-    var tbody = document.getElementById('asesmenTableBody');
-    var countEl = document.getElementById('asesmenCount');
+function _getLocalTodayYmd() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function _isAsesmenTerbitSelesai(a, todayYmd) {
+    if (!a || !a.tanggal_pelaksanaan) return false;
+    var tgl = String(a.tanggal_pelaksanaan).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) return false;
+    return tgl < (todayYmd || _getLocalTodayYmd());
+}
+
+function _setAsesmenTabBadge(badgeId, count) {
+    var el = document.getElementById(badgeId);
+    if (!el) return;
+    el.textContent = count;
+    el.style.display = count > 0 ? 'inline-block' : 'none';
+}
+
+function _classifyAsesmenBuckets(rawRows) {
+    var isAdminKurikulum = currentRole === 'admin' || currentRole === 'kurikulum';
+    var todayYmd = _getLocalTodayYmd();
+    var allNonArchived = (rawRows || []).filter(function (a) {
+        return !a.deleted_at && !a.archived_at;
+    });
+
+    var allTerbit = allNonArchived.filter(function (a) { return a.status === 'terbit'; });
+    var siapUji = allTerbit.filter(function (a) { return !_isAsesmenTerbitSelesai(a, todayYmd); });
+    var selesaiUji = allTerbit.filter(function (a) { return _isAsesmenTerbitSelesai(a, todayYmd); });
+
+    var nonTerbit = allNonArchived.filter(function (a) { return a.status !== 'terbit'; });
+    var isOwnedOrAdmin = function (a) {
+        return isAdminKurikulum || (currentUser && a.created_by === currentUser.id);
+    };
+
+    var reviewDraft = nonTerbit.filter(function (a) {
+        return (!a.judul || !a.judul.includes('(Copy)')) && isOwnedOrAdmin(a);
+    });
+    var salinan = nonTerbit.filter(function (a) {
+        return a.judul && a.judul.includes('(Copy)') && isOwnedOrAdmin(a);
+    });
+    var gform = allNonArchived.filter(function (a) {
+        return Boolean(a.google_form_url) && isOwnedOrAdmin(a);
+    });
+
+    return {
+        allTerbit: allTerbit,
+        siapUji: siapUji,
+        selesaiUji: selesaiUji,
+        reviewDraft: reviewDraft,
+        salinan: salinan,
+        gform: gform
+    };
+}
+
+function _syncAllAsesmenBadgesFromBuckets(buckets) {
+    _setAsesmenTabBadge('tabBadgeAktif', buckets.siapUji.length);
+    _setAsesmenTabBadge('tabBadgeSelesai', buckets.selesaiUji.length);
+    _setAsesmenTabBadge('tabBadgeReview', buckets.reviewDraft.length);
+    _setAsesmenTabBadge('tabBadgeSalinan', buckets.salinan.length);
+    _setAsesmenTabBadge('tabBadgeGform', buckets.gform.length);
+}
+
+function _renderTerbitAsesmenRows(list, countMap, isSelesaiTab) {
+    var isAdminKurikulum = currentRole === 'admin' || currentRole === 'kurikulum';
+    var statusBadge = isSelesaiTab
+        ? '<span style="background:rgba(2,132,199,0.14);color:#0369a1;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="calendar-check" style="width:12px;height:12px;"></i> Selesai Diujikan</span>'
+        : '<span style="background:rgba(16,185,129,0.15);color:#059669;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="radio" style="width:12px;height:12px;"></i> Siap Uji</span>';
+
+    return list.map(function (a, i) {
+        var linkHtml = '<div style="display:flex;flex-direction:column;gap:.25rem;">' +
+            '<span style="color:#3b82f6;font-size:.82rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="monitor" style="width:12px;height:12px;"></i> CBT Native</span>' +
+            '</div>';
+
+        var jumlahSoal = countMap[a.id] || 0;
+        var canManage = isAdminKurikulum || (currentUser && a.created_by === currentUser.id);
+        var aksiHtml = '';
+
+        if (canManage) {
+            var cbtBtn = '<button class="btn-icon" style="background:rgba(59,130,246,.1);color:#3b82f6;" onclick="openMonitorCbt(\'' + a.id + '\')" title="Monitor CBT & Token"><i data-lucide="radio" style="width:14px;height:14px"></i></button>';
+            var analisisBtn = '<button class="btn-icon" style="background:rgba(99,102,241,.12);color:#6366f1;" onclick="openAnalisisButirSoalCbt(\'' + a.id + '\')" title="Analisis Butir Soal (P & D)"><i data-lucide="bar-chart-2" style="width:14px;height:14px"></i></button>';
+
+            var sendBtn = '';
+            if (isAdminKurikulum) {
+                if (a.ujian_sent_at) {
+                    sendBtn = '<button class="btn-icon" style="background:rgba(239,68,68,.1);color:#ef4444;" onclick="unsendFromUjian(\'' + a.id + '\')" title="Tarik dari Soal Ujian"><i data-lucide="undo-2" style="width:14px;height:14px"></i></button>';
+                } else {
+                    sendBtn = '<button class="btn-icon" style="background:rgba(16,185,129,.1);color:#10b981;" onclick="sendToSoalUjian(\'' + a.id + '\')" title="Kirim ke Soal Ujian"><i data-lucide="send" style="width:14px;height:14px"></i></button>';
+                }
+            }
+
+            var gformBtn = '';
+            if (a.google_form_url) {
+                gformBtn = '<button class="btn-icon" style="background:rgba(5,150,105,.12);color:#059669;" onclick="showExistingGoogleFormLink(\'' + a.id + '\')" title="Salin Link Google Form / WA"><i data-lucide="link" style="width:14px;height:14px"></i></button>';
+            } else {
+                gformBtn = '<button class="btn-icon" style="background:rgba(234,88,12,.12);color:#ea580c;" onclick="generateGoogleFormFromAsesmen(\'' + a.id + '\')" title="Buat Google Form Cadangan"><i data-lucide="file-plus-2" style="width:14px;height:14px"></i></button>';
+            }
+
+            aksiHtml = '<button class="btn-icon btn-icon-blue" onclick="previewAsesmen(\'' + a.id + '\')" title="Detail/Preview"><i data-lucide="eye" style="width:14px;height:14px"></i></button>' +
+                cbtBtn + analisisBtn + gformBtn + sendBtn +
+                '<button class="btn-icon btn-icon-amber" onclick="archiveAsesmen(\'' + a.id + '\')" title="Arsipkan"><i data-lucide="archive" style="width:14px;height:14px"></i></button>' +
+                '<button class="btn-icon btn-icon-red" onclick="deleteAsesmen(\'' + a.id + '\')" title="Hapus"><i data-lucide="trash-2" style="width:14px;height:14px"></i></button>';
+        } else {
+            aksiHtml = '<span style="color:var(--text-light);font-size:0.8rem;font-style:italic;">Hanya pemilik</span>';
+        }
+        var tglUjian = a.tanggal_pelaksanaan ? new Date(a.tanggal_pelaksanaan).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
+        return '<tr>' +
+            '<td style="text-align:center;">' + (i + 1) + '</td>' +
+            '<td style="font-weight:600;">' + escHtml(a.judul || '-') + '</td>' +
+            '<td>' + escHtml(a.mata_pelajaran || '-') + '</td>' +
+            '<td>' + escHtml(a.kelas || '-') + '</td>' +
+            '<td>' + escHtml(a.tipe_ujian || '-') + '</td>' +
+            '<td style="font-size:.82rem;white-space:nowrap;">' + tglUjian + '</td>' +
+            '<td style="text-align:center;font-weight:700;">' + jumlahSoal + '</td>' +
+            '<td>' + statusBadge + '</td>' +
+            '<td>' + linkHtml + '</td>' +
+            '<td style="white-space:nowrap;text-align:center;"><div style="display:inline-flex;gap:4px;justify-content:center;align-items:center;white-space:nowrap;">' + aksiHtml + '</div></td>' +
+            '</tr>';
+    }).join('');
+}
+
+async function _loadTerbitAsesmenTab(mode) {
+    var isSelesai = mode === 'selesai';
+    var tbody = document.getElementById(isSelesai ? 'asesmenSelesaiTableBody' : 'asesmenTableBody');
+    var countEl = document.getElementById(isSelesai ? 'asesmenSelesaiCount' : 'asesmenCount');
     if (!tbody || !supabaseClient) return;
-    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:2rem;color:var(--text-light)">Memuat ujian aktif...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:2rem;color:var(--text-light)">' +
+        (isSelesai ? 'Memuat soal ujian selesai...' : 'Memuat soal siap uji...') + '</td></tr>';
     try {
-        var query = supabaseClient.from('asesmen').select('*').is('deleted_at', null).is('archived_at', null).order('tanggal_pelaksanaan', { ascending: true, nullsFirst: false });
+        var query = supabaseClient.from('asesmen').select('*').is('deleted_at', null).is('archived_at', null).order('tanggal_pelaksanaan', { ascending: !isSelesai, nullsFirst: false });
         const { data, error } = await query;
         if (error) throw error;
 
-        var allNonArchived = (data || []).filter(function (a) { return !a.archived_at; });
-        // Tab 1 hanya menampilkan yang sudah 'terbit' (siap uji)
-        asesmenList = allNonArchived.filter(function (a) { return a.status === 'terbit'; });
+        var buckets = _classifyAsesmenBuckets(data);
+        asesmenList = buckets.allTerbit;
 
         // Auto-cleanup: bersihkan ujian_sent_at pada asesmen yang belum terbit agar tidak nyasar ke Menu Soal Ujian
         if (typeof supabaseClient !== 'undefined' && supabaseClient) {
@@ -5952,96 +6153,44 @@ async function loadAsesmenList() {
             } catch (errClean) { }
         }
 
-        // Update badge tab
-        var tabBadgeAktif = document.getElementById('tabBadgeAktif');
-        if (tabBadgeAktif) {
-            tabBadgeAktif.textContent = asesmenList.length;
-            tabBadgeAktif.style.display = asesmenList.length > 0 ? 'inline-block' : 'none';
-        }
-        var reviewCount = allNonArchived.filter(function (a) { return a.status !== 'terbit'; }).length;
-        var tabBadgeReview = document.getElementById('tabBadgeReview');
-        if (tabBadgeReview) {
-            tabBadgeReview.textContent = reviewCount;
-            tabBadgeReview.style.display = reviewCount > 0 ? 'inline-block' : 'none';
-        }
-
-        if (countEl) countEl.textContent = asesmenList.length + ' asesmen aktif';
+        // Sinkronisasi seluruh badge tab Manajemen Asesmen secara konsisten
+        _syncAllAsesmenBadgesFromBuckets(buckets);
         loadSampahCount();
 
-        var isAdminKurikulum = currentRole === 'admin' || currentRole === 'kurikulum';
+        var targetList = isSelesai ? buckets.selesaiUji : buckets.siapUji;
+        if (countEl) countEl.textContent = targetList.length + (isSelesai ? ' soal selesai' : ' asesmen aktif');
 
-        if (asesmenList.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:2.5rem;color:var(--text-light)">Belum ada ujian aktif di CBT Native. Soal yang telah disetujui Admin akan muncul di sini.</td></tr>';
+        if (targetList.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:2.5rem;color:var(--text-light)">' +
+                (isSelesai
+                    ? 'Belum ada soal ujian yang telah melewati tanggal pelaksanaan.'
+                    : 'Belum ada soal siap uji untuk hari ini atau jadwal mendatang. Soal yang telah melewati tanggal pelaksanaan berada di tab <strong>Soal Ujian Selesai</strong>.') +
+                '</td></tr>';
             return;
         }
 
-        var countMap = await fetchAsesmenSoalCounts(asesmenList.map(function (a) { return a.id; }));
-
-        tbody.innerHTML = asesmenList.map(function (a, i) {
-            var statusBadge = '<span style="background:rgba(16,185,129,0.15);color:#059669;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="radio" style="width:12px;height:12px;"></i> Siap Uji</span>';
-
-            var linkHtml = '<div style="display:flex;flex-direction:column;gap:.25rem;">';
-            linkHtml += '<span style="color:#3b82f6;font-size:.82rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="monitor" style="width:12px;height:12px;"></i> CBT Native</span>';
-            linkHtml += '</div>';
-
-            var jumlahSoal = countMap[a.id] || 0;
-            var canManage = isAdminKurikulum || (currentUser && a.created_by === currentUser.id);
-            var aksiHtml = '';
-
-            if (canManage) {
-                // Soal yang sudah siap uji (terbit) tidak dapat diedit kembali
-                var cbtBtn = '<button class="btn-icon" style="background:rgba(59,130,246,.1);color:#3b82f6;" onclick="openMonitorCbt(\'' + a.id + '\')" title="Monitor CBT & Token"><i data-lucide="radio" style="width:14px;height:14px"></i></button>';
-                var analisisBtn = '<button class="btn-icon" style="background:rgba(99,102,241,.12);color:#6366f1;" onclick="openAnalisisButirSoalCbt(\'' + a.id + '\')" title="Analisis Butir Soal (P & D)"><i data-lucide="bar-chart-2" style="width:14px;height:14px"></i></button>';
-
-                var sendBtn = '';
-                if (isAdminKurikulum) {
-                    if (a.ujian_sent_at) {
-                        sendBtn = '<button class="btn-icon" style="background:rgba(239,68,68,.1);color:#ef4444;" onclick="unsendFromUjian(\'' + a.id + '\')" title="Tarik dari Soal Ujian"><i data-lucide="undo-2" style="width:14px;height:14px"></i></button>';
-                    } else {
-                        sendBtn = '<button class="btn-icon" style="background:rgba(16,185,129,.1);color:#10b981;" onclick="sendToSoalUjian(\'' + a.id + '\')" title="Kirim ke Soal Ujian"><i data-lucide="send" style="width:14px;height:14px"></i></button>';
-                    }
-                }
-
-                // Tombol aksi Google Form cadangan
-                var gformBtn = '';
-                if (a.google_form_url) {
-                    gformBtn = '<button class="btn-icon" style="background:rgba(5,150,105,.12);color:#059669;" onclick="showExistingGoogleFormLink(\'' + a.id + '\')" title="Salin Link Google Form / WA"><i data-lucide="link" style="width:14px;height:14px"></i></button>';
-                } else {
-                    gformBtn = '<button class="btn-icon" style="background:rgba(234,88,12,.12);color:#ea580c;" onclick="generateGoogleFormFromAsesmen(\'' + a.id + '\')" title="Buat Google Form Cadangan"><i data-lucide="file-plus-2" style="width:14px;height:14px"></i></button>';
-                }
-
-                aksiHtml = '<button class="btn-icon btn-icon-blue" onclick="previewAsesmen(\'' + a.id + '\')" title="Detail/Preview"><i data-lucide="eye" style="width:14px;height:14px"></i></button>' +
-                    cbtBtn + analisisBtn + gformBtn + sendBtn +
-                    '<button class="btn-icon btn-icon-amber" onclick="archiveAsesmen(\'' + a.id + '\')" title="Arsipkan"><i data-lucide="archive" style="width:14px;height:14px"></i></button>' +
-                    '<button class="btn-icon btn-icon-red" onclick="deleteAsesmen(\'' + a.id + '\')" title="Hapus"><i data-lucide="trash-2" style="width:14px;height:14px"></i></button>';
-            } else {
-                aksiHtml = '<span style="color:var(--text-light);font-size:0.8rem;font-style:italic;">Hanya pemilik</span>';
-            }
-            var tglUjian = a.tanggal_pelaksanaan ? new Date(a.tanggal_pelaksanaan).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
-            return '<tr>' +
-                '<td style="text-align:center;">' + (i + 1) + '</td>' +
-                '<td style="font-weight:600;">' + escHtml(a.judul || '-') + '</td>' +
-                '<td>' + escHtml(a.mata_pelajaran || '-') + '</td>' +
-                '<td>' + escHtml(a.kelas || '-') + '</td>' +
-                '<td>' + escHtml(a.tipe_ujian || '-') + '</td>' +
-                '<td style="font-size:.82rem;white-space:nowrap;">' + tglUjian + '</td>' +
-                '<td style="text-align:center;font-weight:700;">' + jumlahSoal + '</td>' +
-                '<td>' + statusBadge + '</td>' +
-                '<td>' + linkHtml + '</td>' +
-                '<td style="white-space:nowrap;text-align:center;"><div style="display:inline-flex;gap:4px;justify-content:center;align-items:center;white-space:nowrap;">' + aksiHtml + '</div></td>' +
-                '</tr>';
-        }).join('');
+        var countMap = await fetchAsesmenSoalCounts(targetList.map(function (a) { return a.id; }));
+        tbody.innerHTML = _renderTerbitAsesmenRows(targetList, countMap, isSelesai);
         if (window.lucide) lucide.createIcons();
     } catch (e) {
         tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:2rem;color:var(--danger)">Gagal: ' + e.message + '</td></tr>';
     }
 }
 
-// --- Load Review & Draft Soal (Tab 2: Menunggu Review & Draft Guru) ---
+// --- Load Daftar Soal Siap Uji (Tab 1: Siap Uji di CBT, jadwal hari ini / mendatang) ---
+async function loadAsesmenList() {
+    await _loadTerbitAsesmenTab('aktif');
+}
+
+// --- Load Daftar Soal Ujian Selesai (Tab 2: Jadwal sudah terlewat dari hari ini) ---
+async function loadAsesmenSelesaiList() {
+    await _loadTerbitAsesmenTab('selesai');
+}
+
+// --- Load Review & Draft Soal (Tab 3: Menunggu Review & Draft Guru) ---
 async function loadReviewDraftList() {
     var tbody = document.getElementById('reviewTableBody');
     var badgeEl = document.getElementById('reviewCountBadge');
-    var tabBadge = document.getElementById('tabBadgeReview');
     if (!tbody || !supabaseClient) return;
     tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:2rem;color:var(--text-light)">Memuat data review & draft...</td></tr>';
 
@@ -6058,33 +6207,13 @@ async function loadReviewDraftList() {
         const { data, error } = await query;
         if (error) throw error;
 
-        var rawData = data || [];
-        // Pisahkan soal draft murni (bukan salinan copy)
-        var allItems = rawData.filter(function (a) {
-            return !a.archived_at && (!a.judul || !a.judul.includes('(Copy)'));
-        });
-        var displayList = isAdminKurikulum
-            ? allItems
-            : allItems.filter(function (a) { return currentUser && a.created_by === currentUser.id; });
+        var buckets = _classifyAsesmenBuckets(data);
+        var displayList = buckets.reviewDraft;
+        var displayCopies = buckets.salinan;
 
         if (badgeEl) badgeEl.textContent = displayList.length + ' soal';
-        if (tabBadge) {
-            tabBadge.textContent = displayList.length;
-            tabBadge.style.display = displayList.length > 0 ? 'inline-block' : 'none';
-        }
-
-        // Sinkronisasi badge tab Salinan Terbit
-        var allCopies = rawData.filter(function (a) {
-            return !a.archived_at && a.judul && a.judul.includes('(Copy)');
-        });
-        var displayCopies = isAdminKurikulum
-            ? allCopies
-            : allCopies.filter(function (a) { return currentUser && a.created_by === currentUser.id; });
-        var tabBadgeSalinan = document.getElementById('tabBadgeSalinan');
-        if (tabBadgeSalinan) {
-            tabBadgeSalinan.textContent = displayCopies.length;
-            tabBadgeSalinan.style.display = displayCopies.length > 0 ? 'inline-block' : 'none';
-        }
+        _setAsesmenTabBadge('tabBadgeReview', displayList.length);
+        _setAsesmenTabBadge('tabBadgeSalinan', displayCopies.length);
 
         if (displayList.length === 0) {
             tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:2.5rem;color:var(--text-light)">' +
@@ -6269,10 +6398,8 @@ async function submitSalinanAsDraft(id) {
 
                 // Otomatis arahkan ke tab Review & Draft Soal
                 if (typeof switchAsesmenTab === 'function') {
-                    var tabs = document.querySelectorAll('.asesmen-tab');
-                    if (tabs && tabs.length > 1) {
-                        switchAsesmenTab('review', tabs[1]);
-                    }
+                    var revTab = document.querySelector('.asesmen-tab[data-tab="review"]');
+                    if (revTab) switchAsesmenTab('review', revTab);
                 }
             } catch (e) {
                 showToast('Gagal: ' + e.message, 'error');
@@ -6320,7 +6447,7 @@ async function loadCadanganGoogleFormList() {
 
         if (displayList.length === 0) {
             tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:2.5rem;color:var(--text-light)">' +
-                'Belum ada soal yang memiliki link Google Form. Anda dapat membuat Google Form cadangan kapan saja dari tab <strong>Review & Draft</strong> atau tab <strong>Ujian Siap Uji</strong>.' +
+                'Belum ada soal yang memiliki link Google Form. Anda dapat membuat Google Form cadangan kapan saja dari tab <strong>Review & Draft</strong> atau tab <strong>Soal Siap Uji</strong>.' +
                 '</td></tr>';
             return;
         }
@@ -6808,12 +6935,17 @@ async function eksekusiSimpanNilaiGform() {
     var state = window._tarikGformState;
     if (!state || !state.hasilRows) return;
 
+    if (!_isValidUuid(state.kelasId) || !_isValidUuid(state.mapelId)) {
+        showToast('Gagal menyimpan nilai: Kelas atau Mata Pelajaran tidak ditemukan di Master Data.', 'error');
+        return;
+    }
+
     var tipeSelect = document.getElementById('tarikGformTipeSelect');
     var semSelect = document.getElementById('tarikGformSemesterSelect');
     var tipe = tipeSelect ? tipeSelect.value : 'STS';
     var semester = semSelect ? semSelect.value : '1';
 
-    var validData = state.hasilRows.filter(function(r) { return r.matched && r.siswa_id; });
+    var validData = state.hasilRows.filter(function(r) { return r.matched && _isValidUuid(r.siswa_id); });
     if (validData.length === 0) {
         showToast('Tidak ada siswa yang cocok dengan data sekolah.', 'warning');
         return;
@@ -7081,7 +7213,7 @@ async function adminPublishFromReview(id) {
 
                 showToast('Asesmen berhasil disetujui & diterbitkan ke CBT Native!', 'success');
                 if (typeof switchAsesmenTab === 'function') {
-                    var firstTab = document.querySelector('.asesmen-tab');
+                    var firstTab = document.querySelector('.asesmen-tab[data-tab="aktif"]') || document.querySelector('.asesmen-tab');
                     if (firstTab) switchAsesmenTab('aktif', firstTab);
                 }
             } catch (e) {
@@ -8469,6 +8601,8 @@ async function deleteAsesmen(id) {
             showToast('Asesmen dipindahkan ke Sampah. Pulihkan dalam 30 hari.', 'success');
             closeAsesmenBuilder();
             if (typeof loadAsesmenList === 'function') loadAsesmenList();
+            var secSelesaiDel = document.getElementById('sectionSoalUjianSelesai');
+            if (secSelesaiDel && secSelesaiDel.style.display !== 'none' && typeof loadAsesmenSelesaiList === 'function') loadAsesmenSelesaiList();
             if (typeof loadReviewDraftList === 'function') loadReviewDraftList();
             if (typeof loadSalinanTerbitList === 'function') loadSalinanTerbitList();
             if (typeof loadArsipAsesmen === 'function') loadArsipAsesmen();
@@ -8492,6 +8626,7 @@ async function loadSampahCount() {
                     badge.style.display = 'none';
                 }
             }
+            _setAsesmenTabBadge('tabBadgeSampah', data.length);
         }
     } catch (e) { console.warn('loadSampahCount:', e); }
 }
@@ -8573,6 +8708,8 @@ async function restoreAsesmen(id) {
             showToast('Asesmen berhasil dipulihkan ke Riwayat!', 'success');
             loadSampahAsesmen();
             if (typeof loadAsesmenList === 'function') loadAsesmenList();
+            var secSelesaiRes = document.getElementById('sectionSoalUjianSelesai');
+            if (secSelesaiRes && secSelesaiRes.style.display !== 'none' && typeof loadAsesmenSelesaiList === 'function') loadAsesmenSelesaiList();
             if (typeof loadReviewDraftList === 'function') loadReviewDraftList();
             if (typeof loadSalinanTerbitList === 'function') loadSalinanTerbitList();
             if (typeof loadArsipAsesmen === 'function') loadArsipAsesmen();
@@ -8950,8 +9087,8 @@ async function submitAsesmenForReview() {
         if (typeof closeAsesmenBuilder === 'function') closeAsesmenBuilder();
         if (typeof showSection === 'function') showSection('sectionManajemenAsesmen');
         if (typeof switchAsesmenTab === 'function') {
-            var tabs = document.querySelectorAll('.asesmen-tab');
-            if (tabs && tabs[1]) switchAsesmenTab('review', tabs[1]);
+            var revTab = document.querySelector('.asesmen-tab[data-tab="review"]');
+            if (revTab) switchAsesmenTab('review', revTab);
         }
     } catch (e) {
         showToast('Gagal mengajukan: ' + e.message, 'error');
@@ -9236,7 +9373,7 @@ async function publishToCbtNative() {
         if (typeof loadAsesmenList === 'function') loadAsesmenList();
         if (typeof showSection === 'function') showSection('sectionManajemenAsesmen');
         if (typeof switchAsesmenTab === 'function') {
-            var firstTab = document.querySelector('.asesmen-tab');
+            var firstTab = document.querySelector('.asesmen-tab[data-tab="aktif"]') || document.querySelector('.asesmen-tab');
             if (firstTab) switchAsesmenTab('aktif', firstTab);
         }
 
