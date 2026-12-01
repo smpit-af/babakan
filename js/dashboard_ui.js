@@ -315,8 +315,10 @@ window.showSection = function (sectionId, linkEl) {
     if (sectionId === 'sectionSiswaPindah') { loadMasterKelas(); loadSiswaPindahData(); }
     if (sectionId === 'sectionSiswaDikeluarkan') { loadMasterKelas(); loadSiswaDikeluarkanData(); }
     if (sectionId === 'sectionManajemenAsesmen') {
-        if (typeof loadAsesmenList === 'function') loadAsesmenList();
-        if (typeof loadReviewDraftList === 'function') loadReviewDraftList();
+        if (typeof switchAsesmenTab !== 'function') {
+            if (typeof loadAsesmenList === 'function') loadAsesmenList();
+            if (typeof loadReviewDraftList === 'function') loadReviewDraftList();
+        }
     }
     if (sectionId === 'sectionBuatSoal') {
         loadMasterKelas();
@@ -364,8 +366,12 @@ window.showSection = function (sectionId, linkEl) {
             if (lbl && document.getElementById('filterPenilaianTahun')) {
                 document.getElementById('filterPenilaianTahun').value = lbl.textContent;
             }
-            populateKelasDropdown('filterPenilaianKelas', '');
-            populateMapelIdDropdown('filterPenilaianMapel', '');
+            var selKelasEl = document.getElementById('filterPenilaianKelas');
+            var selMapelEl = document.getElementById('filterPenilaianMapel');
+            var curKelas = selKelasEl ? selKelasEl.value : '';
+            var curMapel = selMapelEl ? selMapelEl.value : '';
+            populateKelasDropdown('filterPenilaianKelas', curKelas);
+            populateMapelIdDropdown('filterPenilaianMapel', curMapel);
         })();
     }
     if (sectionId === 'sectionHasilUjianSaya') { loadHasilUjianSaya(); }
@@ -2392,7 +2398,7 @@ Bantu setiap pengguna SMP IT Al-Fathonah memahami, memanfaatkan, dan mengoperasi
                 lastErr = gErrMsg;
                 const isBusy = res.status === 503 || res.status === 429 || gErrMsg.toLowerCase().includes('high demand') || gErrMsg.toLowerCase().includes('temporar');
                 if (isBusy && i < modelsToTry.length - 1) {
-                    console.warn(`Model chat ${gModel} padat, mencoba alternatif ${modelsToTry[i+1]}...`);
+                    console.warn(`Model chat ${gModel} padat, mencoba alternatif ${modelsToTry[i + 1]}...`);
                     continue;
                 }
                 throw new Error(gErrMsg);
@@ -2480,15 +2486,15 @@ Bantu setiap pengguna SMP IT Al-Fathonah memahami, memanfaatkan, dan mengoperasi
 
                 let currentRaw = fullText.substring(0, cursorIndex);
                 let renderedText = currentRaw.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-                                    .replace(/\*(.*?)\*/g, '<em>$1</em>')
-                                    .replace(/\n/g, '<br>');
+                    .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                    .replace(/\n/g, '<br>');
                 msgEl.innerHTML = renderedText + (cursorIndex < fullText.length ? '<span style="border-right: 2px solid var(--primary); margin-left:2px; animation: blink 1s step-end infinite;">&nbsp;</span>' : '');
                 chatBody.scrollTop = chatBody.scrollHeight;
             } else {
                 clearInterval(typingInterval);
                 let renderedText = fullText.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-                                    .replace(/\*(.*?)\*/g, '<em>$1</em>')
-                                    .replace(/\n/g, '<br>');
+                    .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                    .replace(/\n/g, '<br>');
                 msgEl.innerHTML = renderedText;
                 chatBody.scrollTop = chatBody.scrollHeight;
             }
@@ -2578,7 +2584,7 @@ async function fetchGroqAI(prompt, systemMsg, customMaxTokens) {
                     const errMsg = errData.error?.message || `Gemini API error (${res.status})`;
                     const isBusy = res.status === 503 || res.status === 429 || errMsg.toLowerCase().includes('high demand') || errMsg.toLowerCase().includes('temporar') || errMsg.toLowerCase().includes('overloaded');
                     if (isBusy && i < modelsToTry.length - 1) {
-                        console.warn(`Model ${geminiModel} sedang padat, mencoba alternatif ${modelsToTry[i+1]}...`);
+                        console.warn(`Model ${geminiModel} sedang padat, mencoba alternatif ${modelsToTry[i + 1]}...`);
                         continue;
                     }
                     if (res.status === 400 || res.status === 401 || errMsg.toLowerCase().includes('api_key') || errMsg.toLowerCase().includes('key not valid')) {
