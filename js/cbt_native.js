@@ -332,8 +332,9 @@ async function stopSesiCbt(sesiId, asesmenId) {
                     .select('*').eq('sesi_id', sesiId).eq('status', 'mengerjakan');
 
                 if (pending && pending.length > 0) {
-                    // Get asesmen info for grading
-                    const { data: asm } = await supabaseClient.from('asesmen').select('id, bobot_pg, bobot_essay')
+                    // Get asesmen info for grading + sync cache
+                    const { data: asm } = await supabaseClient.from('asesmen')
+                        .select('id, tipe_ujian, mata_pelajaran, kelas, tahun_pelajaran, semester, bobot_pg, bobot_essay')
                         .eq('id', asesmenId).single();
                     const { data: soalList } = await supabaseClient.from('asesmen_soal').select('*')
                         .eq('asesmen_id', asesmenId).order('nomor_soal', { ascending: true });
@@ -346,7 +347,7 @@ async function stopSesiCbt(sesiId, asesmenId) {
                             waktu_kumpul: new Date().toISOString()
                         }).eq('id', pending[p].id);
                         if (typeof _syncSingleCbtNilai === 'function') {
-                            try { await _syncSingleCbtNilai(pending[p].id); } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
+                            try { await _syncSingleCbtNilai(pending[p].id, { soalList: soalList, asm: asm, nilai: nilai }); } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
                         }
                     }
                 }
@@ -1407,11 +1408,10 @@ async function renderUiUjianCbt(asesmenId, sesiId, jawabanId, existingJawaban) {
         cbtJawabanId = jawabanId;
         cbtWaktuMenit = parseInt(asm.waktu_menit) || 60;
         cbtTabSwitchCount = 0;
-
-        // Simpan urutan soal ke DB jika belum ada
-        if (!savedOrder && cbtJawabanMap._soal_order) {
-            triggerCbtImmediateSave(150);
-        }
+        _cbtLastSavedSnapshot = '';
+        _cbtPendingDirtyCount = 0;
+        _cbtLastSaveTime = Date.now();
+        var needsInitialDbSync = !savedOrder && !!cbtJawabanMap._soal_order;
 
         window._cbtAsmCurrent = asm;
 
@@ -1429,12 +1429,19 @@ async function renderUiUjianCbt(asesmenId, sesiId, jawabanId, existingJawaban) {
             targetDeadlineMs = Date.now() + (tambahanVal * 60 * 1000);
             jwbJson._target_deadline = new Date(targetDeadlineMs).toISOString();
             cbtJawabanMap._target_deadline = jwbJson._target_deadline;
-            triggerCbtImmediateSave(150);
+            needsInitialDbSync = true;
         } else if (targetDeadlineMs > Date.now()) {
             if (!jwbJson._target_deadline) {
                 jwbJson._target_deadline = new Date(targetDeadlineMs).toISOString();
+                needsInitialDbSync = true;
             }
             cbtJawabanMap._target_deadline = jwbJson._target_deadline;
+        }
+
+        if (needsInitialDbSync) {
+            triggerCbtImmediateSave(500);
+        } else {
+            _cbtLastSavedSnapshot = buildCbtSaveSnapshot(cbtJawabanMap, cbtTabSwitchCount);
         }
 
         cbtDeadline = new Date(targetDeadlineMs);
@@ -1671,74 +1678,111 @@ function renderSoalCbt(index) {
     updateNavGridCbt();
 }
 
+// State tracking untuk optimasi Disk IO auto-save & listener cleanup
+var _cbtSaveDebounceTimer = null;
+var _cbtLastSavedSnapshot = '';
+var _cbtLastSaveTime = 0;
+var _cbtPendingDirtyCount = 0;
+var _cbtIsSaving = false;
+var _cbtNeedsResave = false;
+var _cbtPageHideHandler = null;
+var _cbtTimerFocusHandler = null;
+var _cbtTimerVisHandler = null;
+var _cbtLastCompCheckTime = 0;
+
+function buildCbtSaveSnapshot(jawabanMap, tabSwitchCount) {
+    var clean = {};
+    var src = jawabanMap || {};
+    var keys = Object.keys(src).sort();
+    for (var i = 0; i < keys.length; i++) {
+        clean[keys[i]] = src[keys[i]];
+    }
+    return JSON.stringify({ j: clean, t: tabSwitchCount || 0 });
+}
+
 // Simpan jawaban seketika ke localStorage perangkat siswa (0ms, 100% aman jika offline/reload)
 function saveCbtStateToLocalStorage() {
     if (!cbtJawabanId) return;
     try {
         var curSess = JSON.parse(localStorage.getItem('cbt_active_session') || '{}');
         curSess.jawabanMap = cbtJawabanMap;
+        curSess.tabSwitchCount = cbtTabSwitchCount;
         curSess.lastUpdated = Date.now();
         localStorage.setItem('cbt_active_session', JSON.stringify(curSess));
     } catch(e) {}
 }
 
-// Debounce auto-save seketika (instant save) saat siswa memilih jawaban / mengetik essay
-var _cbtSaveDebounceTimer = null;
+// Debounce auto-save ter-batch ke DB (default 12 detik) agar hemat Write IOPS & WAL saat 85+ siswa aktif
 function triggerCbtImmediateSave(delay) {
     if (!cbtJawabanId) return;
     if (_cbtSaveDebounceTimer) clearTimeout(_cbtSaveDebounceTimer);
     _cbtSaveDebounceTimer = setTimeout(function() {
+        _cbtSaveDebounceTimer = null;
         saveCbtJawabanToDb(cbtJawabanId, true);
-    }, delay != null ? delay : 2000);
+    }, delay != null ? delay : 12000);
 }
 
-function flushCbtImmediateSave() {
+function flushCbtImmediateSave(forceNow) {
+    if (!cbtJawabanId) return;
+    var elapsed = Date.now() - _cbtLastSaveTime;
+    // Saat navigasi soal, hanya flush jika sudah ada >= 5 perubahan atau >= 25 detik sejak simpan terakhir
+    if (!forceNow && _cbtPendingDirtyCount < 5 && elapsed < 25000) {
+        return;
+    }
     if (_cbtSaveDebounceTimer) {
         clearTimeout(_cbtSaveDebounceTimer);
         _cbtSaveDebounceTimer = null;
-        if (cbtJawabanId) {
-            saveCbtJawabanToDb(cbtJawabanId, true);
-        }
+    }
+    if (_cbtPendingDirtyCount > 0 || forceNow) {
+        saveCbtJawabanToDb(cbtJawabanId, true, !!forceNow);
     }
 }
 
 function pilihJawabanPgCbt(nomorSoal, huruf) {
     var key = 'soal_' + nomorSoal;
+    var changed = cbtJawabanMap[key] !== huruf;
     cbtJawabanMap[key] = huruf;
     renderSoalCbt(cbtCurrentSoalIndex);
+    if (!changed) return;
+    _cbtPendingDirtyCount++;
     // Simpan instan ke localStorage agar 100% aman di HP siswa
     saveCbtStateToLocalStorage();
-    // Debounce 2 detik ke database agar tidak membebani Disk IO Supabase saat 85 siswa aktif
-    triggerCbtImmediateSave(2000);
+    // Batch ke database setiap 12 detik agar tidak membanjiri Disk IO Supabase saat 85+ siswa aktif
+    triggerCbtImmediateSave(12000);
 }
 
 function simpanJawabanEssayCbt(nomorSoal, text) {
     var key = 'soal_' + nomorSoal;
+    if (cbtJawabanMap[key] === text) return;
     cbtJawabanMap[key] = text;
+    _cbtPendingDirtyCount++;
     updateNavGridCbt();
     // Simpan instan ke localStorage
     saveCbtStateToLocalStorage();
-    // Simpan essay dengan debounce 2 detik setelah siswa selesai mengetik (sangat hemat Disk IO)
-    triggerCbtImmediateSave(2000);
+    // Batch essay 12 detik setelah siswa berhenti mengetik (sangat hemat Disk IO)
+    triggerCbtImmediateSave(12000);
 }
 
 function toggleRaguCbt(nomorSoal, isRagu) {
     var key = 'ragu_' + nomorSoal;
-    cbtJawabanMap[key] = isRagu;
+    var val = Boolean(isRagu);
+    if (Boolean(cbtJawabanMap[key]) === val) return;
+    cbtJawabanMap[key] = val;
+    _cbtPendingDirtyCount++;
     updateNavGridCbt();
     saveCbtStateToLocalStorage();
-    triggerCbtImmediateSave(2000);
+    triggerCbtImmediateSave(12000);
 }
 
 function navigasiSoalCbt(direction) {
-    flushCbtImmediateSave();
+    flushCbtImmediateSave(false);
     var newIndex = cbtCurrentSoalIndex + direction;
     if (newIndex < 0 || newIndex >= cbtSoalListCache.length) return;
     renderSoalCbt(newIndex);
 }
 
 function goToSoalCbt(index) {
-    flushCbtImmediateSave();
+    flushCbtImmediateSave(false);
     if (index < 0 || index >= cbtSoalListCache.length) return;
     renderSoalCbt(index);
 }
@@ -1777,10 +1821,21 @@ function updateNavGridCbt() {
 // ================= TIMER =================
 function startCbtTimer(jawabanId) {
     if (cbtInterval) { clearInterval(cbtInterval); cbtInterval = null; }
+    if (_cbtTimerFocusHandler) {
+        window.removeEventListener('focus', _cbtTimerFocusHandler);
+        _cbtTimerFocusHandler = null;
+    }
+    if (_cbtTimerVisHandler) {
+        document.removeEventListener('visibilitychange', _cbtTimerVisHandler);
+        _cbtTimerVisHandler = null;
+    }
+    _cbtLastCompCheckTime = Date.now();
 
     var timerTickCount = 0;
-    async function checkLiveCompensation() {
+    async function checkLiveCompensation(bypassCooldown) {
         if (!jawabanId) return;
+        if (!bypassCooldown && (Date.now() - _cbtLastCompCheckTime) < 45000) return;
+        _cbtLastCompCheckTime = Date.now();
         try {
             const { data: curJwb } = await supabaseClient
                 .from('cbt_jawaban_siswa')
@@ -1817,7 +1872,7 @@ function startCbtTimer(jawabanId) {
                     if (typeof showToast === 'function') {
                         showToast('⏰ Pengawas menambahkan kompensasi waktu +' + addedMin + ' menit!', 'success');
                     }
-                    triggerCbtImmediateSave(200);
+                    triggerCbtImmediateSave(1000);
                 }
                 // Skenario B: Target deadline diperbarui secara eksplisit di database (misal admin klik izinkan lanjut)
                 else if (serverTargetMs && serverTargetMs > Date.now()) {
@@ -1870,55 +1925,91 @@ function startCbtTimer(jawabanId) {
             }
         }
 
-        // Cek kompensasi waktu live setiap 45 detik (hemat Disk IO & kuota Supabase free tier)
+        // Cek kompensasi waktu live setiap 120 detik (sangat hemat Disk IO & kuota Supabase)
         timerTickCount++;
-        if (timerTickCount % 45 === 0) {
-            checkLiveCompensation();
+        if (timerTickCount % 120 === 0 && !document.hidden) {
+            checkLiveCompensation(false);
         }
     }
 
     // Jalankan segera
     tickTimer();
-    checkLiveCompensation(); // Cek langsung saat timer dinyalakan!
+    checkLiveCompensation(true); // Cek langsung saat timer dinyalakan
     cbtInterval = setInterval(tickTimer, 1000);
 
-    // Sync juga saat tab/layar HP dinyalakan kembali
-    window.addEventListener('focus', function() {
-        checkLiveCompensation();
+    // Sync dengan cooldown saat tab/layar HP dinyalakan kembali
+    _cbtTimerFocusHandler = function() {
+        checkLiveCompensation(false);
         tickTimer();
-    });
-    document.addEventListener('visibilitychange', function() {
+    };
+    _cbtTimerVisHandler = function() {
         if (document.visibilityState === 'visible') {
-            checkLiveCompensation();
+            checkLiveCompensation(false);
             tickTimer();
         }
-    });
+    };
+    window.addEventListener('focus', _cbtTimerFocusHandler);
+    document.addEventListener('visibilitychange', _cbtTimerVisHandler);
 }
 
 // ================= AUTO-SAVE =================
 function startCbtAutoSave(jawabanId) {
     if (cbtAutoSaveInterval) clearInterval(cbtAutoSaveInterval);
+    if (_cbtPageHideHandler) {
+        window.removeEventListener('pagehide', _cbtPageHideHandler);
+        _cbtPageHideHandler = null;
+    }
+
+    // Interval pengaman tiap 90 detik — hanya mengirim ke DB jika ada perubahan jawaban (dirty check)
     cbtAutoSaveInterval = setInterval(function () {
         saveCbtJawabanToDb(jawabanId, false);
-    }, 45000); // Tiap 45 detik (efisien bandwidth & Disk IO untuk 85+ siswa)
+    }, 90000);
+
+    // Pastikan perubahan yang belum terkirim ikut ter-flush saat browser/tab ditutup
+    _cbtPageHideHandler = function () {
+        if (cbtJawabanId && _cbtPendingDirtyCount > 0) {
+            flushCbtImmediateSave(true);
+        }
+    };
+    window.addEventListener('pagehide', _cbtPageHideHandler);
 }
 
-async function saveCbtJawabanToDb(jawabanId, silent) {
+async function saveCbtJawabanToDb(jawabanId, silent, force) {
+    if (!jawabanId) return;
+    var snapshot = buildCbtSaveSnapshot(cbtJawabanMap, cbtTabSwitchCount);
+
+    // Skip total jika tidak ada perubahan sejak simpan terakhir (menghemat ribuan Write IOPS & WAL)
+    if (!force && snapshot === _cbtLastSavedSnapshot) {
+        _cbtPendingDirtyCount = 0;
+        return;
+    }
+
+    if (_cbtIsSaving) {
+        _cbtNeedsResave = true;
+        return;
+    }
+
+    _cbtIsSaving = true;
+    _cbtNeedsResave = false;
     try {
-        // Filter out ragu keys for actual jawaban saving
         var jawabanClean = {};
         Object.keys(cbtJawabanMap).forEach(function (k) {
             jawabanClean[k] = cbtJawabanMap[k];
         });
 
-        await supabaseClient.from('cbt_jawaban_siswa').update({
+        const { error } = await supabaseClient.from('cbt_jawaban_siswa').update({
             jawaban_json: jawabanClean,
             tab_switch_count: cbtTabSwitchCount,
             updated_at: new Date().toISOString()
         }).eq('id', jawabanId);
 
+        if (error) throw error;
+
+        _cbtLastSavedSnapshot = snapshot;
+        _cbtLastSaveTime = Date.now();
+        _cbtPendingDirtyCount = 0;
+
         if (!silent) {
-            // Show subtle save indicator
             var indicator = document.createElement('div');
             indicator.style.cssText = 'position:fixed;bottom:70px;right:20px;background:#10b981;color:white;padding:6px 14px;border-radius:8px;font-size:.78rem;font-weight:600;z-index:999999;animation:fadeIn .3s ease;';
             indicator.textContent = '✓ Tersimpan otomatis';
@@ -1927,25 +2018,43 @@ async function saveCbtJawabanToDb(jawabanId, silent) {
         }
     } catch (e) {
         console.warn('CBT auto-save failed:', e);
+    } finally {
+        _cbtIsSaving = false;
+        if (_cbtNeedsResave && cbtJawabanId) {
+            _cbtNeedsResave = false;
+            triggerCbtImmediateSave(2000);
+        }
     }
 }
 
 // ================= ANTI-CHEAT (MAKSIMAL 3X PERINGATAN) =================
 async function handleCheatDisqualification(jawabanId) {
     try {
+        if (_cbtSaveDebounceTimer) { clearTimeout(_cbtSaveDebounceTimer); _cbtSaveDebounceTimer = null; }
+        _cbtNeedsResave = false;
+
         var jawabanClean = {};
         Object.keys(cbtJawabanMap).forEach(function (k) {
             if (!k.startsWith('_')) jawabanClean[k] = cbtJawabanMap[k];
         });
 
-        // Load soal dan asesmen untuk grading nilai pengerjaan terakhir
-        const { data: soalList } = await supabaseClient.from('asesmen_soal')
-            .select('*').eq('asesmen_id', cbtAsesmenId).order('nomor_soal', { ascending: true });
+        // Gunakan cache soal & asesmen di memori jika tersedia untuk menghemat query DB
+        var soalList = (Array.isArray(cbtSoalListCache) && cbtSoalListCache.length > 0) ? cbtSoalListCache : null;
+        if (!soalList) {
+            const { data: fetchedSoal } = await supabaseClient.from('asesmen_soal')
+                .select('*').eq('asesmen_id', cbtAsesmenId).order('nomor_soal', { ascending: true });
+            soalList = fetchedSoal || [];
+        }
 
-        const { data: asm } = await supabaseClient.from('asesmen')
-            .select('bobot_pg, bobot_essay, judul').eq('id', cbtAsesmenId).single();
+        var asm = (window._cbtAsmCurrent && window._cbtAsmCurrent.id === cbtAsesmenId) ? window._cbtAsmCurrent : null;
+        if (!asm) {
+            const { data: fetchedAsm } = await supabaseClient.from('asesmen')
+                .select('id, bobot_pg, bobot_essay, judul, tipe_ujian, mata_pelajaran, kelas, tahun_pelajaran, semester')
+                .eq('id', cbtAsesmenId).single();
+            asm = fetchedAsm;
+        }
 
-        var nilai = hitungNilaiCbt(jawabanClean, soalList || [], asm);
+        var nilai = hitungNilaiCbt(jawabanClean, soalList, asm);
 
         // Tandai flag pelanggaran di dalam jawaban_json
         jawabanClean._is_cheat_submitted = true;
@@ -1973,9 +2082,11 @@ async function handleCheatDisqualification(jawabanId) {
             if (errFallback) console.error('Fallback handleCheatDisqualification gagal:', errFallback);
         }
 
-        // Otomatis kirim nilai ke Input Penilaian (nilai_akademik)
+        // Otomatis kirim nilai ke Input Penilaian (nilai_akademik) dengan context cache memori
         if (typeof _syncSingleCbtNilai === 'function') {
-            try { await _syncSingleCbtNilai(jawabanId); } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
+            try {
+                await _syncSingleCbtNilai(jawabanId, { soalList: soalList, asm: asm, nilai: nilai });
+            } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
         }
 
         cleanupCbtSession();
@@ -2021,7 +2132,7 @@ function setupAntiCheat(jawabanId) {
         if (document.hidden && document.getElementById('cbtFullscreen')) {
             cbtTabSwitchCount++;
             cbtJawabanMap._tabSwitchCount = cbtTabSwitchCount;
-            saveCbtJawabanToDb(jawabanId, true);
+            saveCbtStateToLocalStorage();
 
             // Jika mengulangi lebih dari 3 kali (> 3), ujian langsung selesai & dinilai apa adanya
             if (cbtTabSwitchCount > 3) {
@@ -2030,6 +2141,10 @@ function setupAntiCheat(jawabanId) {
                 handleCheatDisqualification(jawabanId);
                 return;
             }
+
+            // Catat pelanggaran ke DB (hanya <= 3, karena > 3 langsung diselesaikan oleh handleCheatDisqualification)
+            _cbtPendingDirtyCount++;
+            saveCbtJawabanToDb(jawabanId, true, true);
 
             // Pesan peringatan bertingkat (1 s/d 3 kali)
             var warnTitle, warnDesc, warnColor;
@@ -2108,23 +2223,36 @@ function konfirmasiKumpulCbt(jawabanId) {
     );
 }
 
+async function _getCbtSoalAndAsmForSubmit() {
+    var soalList = (Array.isArray(cbtSoalListCache) && cbtSoalListCache.length > 0) ? cbtSoalListCache : null;
+    if (!soalList) {
+        const { data: fetchedSoal } = await supabaseClient.from('asesmen_soal')
+            .select('*').eq('asesmen_id', cbtAsesmenId).order('nomor_soal', { ascending: true });
+        soalList = fetchedSoal || [];
+    }
+    var asm = (window._cbtAsmCurrent && window._cbtAsmCurrent.id === cbtAsesmenId) ? window._cbtAsmCurrent : null;
+    if (!asm) {
+        const { data: fetchedAsm } = await supabaseClient.from('asesmen')
+            .select('id, bobot_pg, bobot_essay, judul, tipe_ujian, mata_pelajaran, kelas, tahun_pelajaran, semester')
+            .eq('id', cbtAsesmenId).single();
+        asm = fetchedAsm;
+    }
+    return { soalList: soalList, asm: asm };
+}
+
 async function submitCbtFinal() {
     showGlobalLoader('Mengumpulkan jawaban & menghitung nilai...');
     try {
-        // Save jawaban terakhir
+        if (_cbtSaveDebounceTimer) { clearTimeout(_cbtSaveDebounceTimer); _cbtSaveDebounceTimer = null; }
+        _cbtNeedsResave = false;
+
         var jawabanClean = {};
         Object.keys(cbtJawabanMap).forEach(function (k) {
             if (!k.startsWith('_')) jawabanClean[k] = cbtJawabanMap[k];
         });
 
-        // Load soal untuk grading
-        const { data: soalList } = await supabaseClient.from('asesmen_soal')
-            .select('*').eq('asesmen_id', cbtAsesmenId).order('nomor_soal', { ascending: true });
-
-        const { data: asm } = await supabaseClient.from('asesmen')
-            .select('bobot_pg, bobot_essay').eq('id', cbtAsesmenId).single();
-
-        var nilai = hitungNilaiCbt(jawabanClean, soalList || [], asm);
+        var ctx = await _getCbtSoalAndAsmForSubmit();
+        var nilai = hitungNilaiCbt(jawabanClean, ctx.soalList, ctx.asm);
 
         await supabaseClient.from('cbt_jawaban_siswa').update({
             jawaban_json: jawabanClean,
@@ -2134,16 +2262,16 @@ async function submitCbtFinal() {
             waktu_kumpul: new Date().toISOString()
         }).eq('id', cbtJawabanId);
 
-        // Otomatis sinkronisasi nilai ke menu Input Penilaian (nilai_akademik)
+        // Otomatis sinkronisasi nilai ke menu Input Penilaian (nilai_akademik) dengan cache memori
         if (typeof _syncSingleCbtNilai === 'function') {
-            try { await _syncSingleCbtNilai(cbtJawabanId); } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
+            try { await _syncSingleCbtNilai(cbtJawabanId, { soalList: ctx.soalList, asm: ctx.asm, nilai: nilai }); } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
         }
 
         // Cleanup
         cleanupCbtSession();
 
         // Show result
-        showHasilUjianCbt(nilai, asm);
+        showHasilUjianCbt(nilai, ctx.asm);
 
     } catch (e) {
         showToast('Gagal mengumpulkan jawaban: ' + e.message, 'error');
@@ -2155,20 +2283,17 @@ async function submitCbtFinal() {
 async function autoKumpulCbt(jawabanId) {
     showGlobalLoader('Waktu habis! Mengumpulkan jawaban otomatis...');
     try {
-        // Gunakan jawabanId parameter jika tersedia, fallback ke cbtJawabanId global
+        if (_cbtSaveDebounceTimer) { clearTimeout(_cbtSaveDebounceTimer); _cbtSaveDebounceTimer = null; }
+        _cbtNeedsResave = false;
+
         var jId = jawabanId || cbtJawabanId;
         var jawabanClean = {};
         Object.keys(cbtJawabanMap).forEach(function (k) {
             if (!k.startsWith('_')) jawabanClean[k] = cbtJawabanMap[k];
         });
 
-        const { data: soalList } = await supabaseClient.from('asesmen_soal')
-            .select('*').eq('asesmen_id', cbtAsesmenId).order('nomor_soal', { ascending: true });
-
-        const { data: asm } = await supabaseClient.from('asesmen')
-            .select('bobot_pg, bobot_essay').eq('id', cbtAsesmenId).single();
-
-        var nilai = hitungNilaiCbt(jawabanClean, soalList || [], asm);
+        var ctx = await _getCbtSoalAndAsmForSubmit();
+        var nilai = hitungNilaiCbt(jawabanClean, ctx.soalList, ctx.asm);
 
         await supabaseClient.from('cbt_jawaban_siswa').update({
             jawaban_json: jawabanClean,
@@ -2178,13 +2303,13 @@ async function autoKumpulCbt(jawabanId) {
             waktu_kumpul: new Date().toISOString()
         }).eq('id', jId);
 
-        // Otomatis sinkronisasi nilai ke menu Input Penilaian (nilai_akademik)
+        // Otomatis sinkronisasi nilai ke menu Input Penilaian (nilai_akademik) dengan cache memori
         if (typeof _syncSingleCbtNilai === 'function') {
-            try { await _syncSingleCbtNilai(jId); } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
+            try { await _syncSingleCbtNilai(jId, { soalList: ctx.soalList, asm: ctx.asm, nilai: nilai }); } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
         }
 
         cleanupCbtSession();
-        showHasilUjianCbt(nilai, asm);
+        showHasilUjianCbt(nilai, ctx.asm);
 
     } catch (e) {
         showToast('Gagal submit otomatis: ' + e.message, 'error');
@@ -2365,8 +2490,9 @@ function showHasilUjianCbt(nilai, asm) {
 function cleanupCbtSession() {
     if (cbtInterval) { clearInterval(cbtInterval); cbtInterval = null; }
     if (cbtAutoSaveInterval) { clearInterval(cbtAutoSaveInterval); cbtAutoSaveInterval = null; }
+    if (_cbtSaveDebounceTimer) { clearTimeout(_cbtSaveDebounceTimer); _cbtSaveDebounceTimer = null; }
 
-    // Bersihkan anti-cheat listeners agar tidak double-fire di sesi berikutnya
+    // Bersihkan anti-cheat & timer/pagehide listeners agar tidak double-fire di sesi berikutnya
     if (_cbtVisHandler) {
         document.removeEventListener('visibilitychange', _cbtVisHandler);
         _cbtVisHandler = null;
@@ -2374,6 +2500,18 @@ function cleanupCbtSession() {
     if (_cbtCtxHandler) {
         document.removeEventListener('contextmenu', _cbtCtxHandler);
         _cbtCtxHandler = null;
+    }
+    if (_cbtTimerFocusHandler) {
+        window.removeEventListener('focus', _cbtTimerFocusHandler);
+        _cbtTimerFocusHandler = null;
+    }
+    if (_cbtTimerVisHandler) {
+        document.removeEventListener('visibilitychange', _cbtTimerVisHandler);
+        _cbtTimerVisHandler = null;
+    }
+    if (_cbtPageHideHandler) {
+        window.removeEventListener('pagehide', _cbtPageHideHandler);
+        _cbtPageHideHandler = null;
     }
 
     var fs = document.getElementById('cbtFullscreen');
@@ -2383,6 +2521,10 @@ function cleanupCbtSession() {
     cbtCurrentSoalIndex = 0;
     cbtTabSwitchCount = 0;
     cbtJawabanId = '';
+    _cbtLastSavedSnapshot = '';
+    _cbtPendingDirtyCount = 0;
+    _cbtIsSaving = false;
+    _cbtNeedsResave = false;
 
     // Hapus sesi CBT dari localStorage
     try { localStorage.removeItem('cbt_active_session'); } catch(e) {}
@@ -2428,11 +2570,28 @@ async function kirimSemuaNilaiCbt(asesmenId, sesiId) {
                     return;
                 }
 
+                // Preload asesmen, soal, dan mapel_id SEKALI saja untuk seluruh batch agar hemat Disk IO
+                var batchCtx = {};
+                if (asesmenId) {
+                    const { data: asmBatch } = await supabaseClient.from('asesmen')
+                        .select('id, tipe_ujian, mata_pelajaran, kelas, tahun_pelajaran, semester, bobot_pg, bobot_essay')
+                        .eq('id', asesmenId).single();
+                    if (asmBatch) {
+                        batchCtx.asm = asmBatch;
+                        const { data: soalBatch } = await supabaseClient.from('asesmen_soal')
+                            .select('*').eq('asesmen_id', asesmenId).order('nomor_soal', { ascending: true });
+                        if (soalBatch) batchCtx.soalList = soalBatch;
+                        const { data: mapelMatch } = await supabaseClient.from('master_mapel')
+                            .select('id').ilike('nama_mapel', asmBatch.mata_pelajaran).limit(1);
+                        if (mapelMatch && mapelMatch.length > 0) batchCtx.mapelId = mapelMatch[0].id;
+                    }
+                }
+
                 var successCount = 0;
                 var failCount = 0;
                 for (var i = 0; i < jawabanList.length; i++) {
                     try {
-                        var r = await _syncSingleCbtNilai(jawabanList[i].id);
+                        var r = await _syncSingleCbtNilai(jawabanList[i].id, batchCtx);
                         if (r.success) successCount++;
                         else failCount++;
                     } catch(e) { failCount++; }
@@ -2449,8 +2608,10 @@ async function kirimSemuaNilaiCbt(asesmenId, sesiId) {
     );
 }
 
-async function _syncSingleCbtNilai(jawabanId) {
-    // 1. Get jawaban data with asesmen info (termasuk jawaban_json untuk recalculate)
+async function _syncSingleCbtNilai(jawabanId, preloadedCtx) {
+    var ctx = preloadedCtx || {};
+
+    // 1. Get jawaban data with asesmen info
     const { data: jwb } = await supabaseClient.from('cbt_jawaban_siswa')
         .select('id, siswa_id, nilai, jawaban_json, sesi_id, siswa:siswa_id(nama_lengkap, kelas_id), sesi_ujian:sesi_id(asesmen_id)')
         .eq('id', jawabanId).single();
@@ -2460,41 +2621,43 @@ async function _syncSingleCbtNilai(jawabanId) {
     var asesmenId = jwb.sesi_ujian ? jwb.sesi_ujian.asesmen_id : null;
     if (!asesmenId) return { success: false, error: 'Asesmen ID tidak ditemukan' };
 
-    // 2. Get asesmen info (termasuk bobot untuk recalculate)
-    const { data: asm } = await supabaseClient.from('asesmen')
-        .select('tipe_ujian, mata_pelajaran, kelas, tahun_pelajaran, semester, bobot_pg, bobot_essay')
-        .eq('id', asesmenId).single();
+    // 2. Get asesmen info (gunakan cache jika sudah di-preload)
+    var asm = ctx.asm || null;
+    if (!asm) {
+        const { data: asmData } = await supabaseClient.from('asesmen')
+            .select('tipe_ujian, mata_pelajaran, kelas, tahun_pelajaran, semester, bobot_pg, bobot_essay')
+            .eq('id', asesmenId).single();
+        asm = asmData;
+    }
     if (!asm) return { success: false, error: 'Data asesmen tidak ditemukan' };
 
-    // 3. RECALCULATE nilai dari jawaban_json + asesmen_soal (JANGAN percaya jwb.nilai yang bisa 0/stale)
-    var verifiedNilai = jwb.nilai || 0;
-    try {
-        const { data: soalList } = await supabaseClient.from('asesmen_soal')
-            .select('*').eq('asesmen_id', asesmenId).order('nomor_soal', { ascending: true });
-
-        if (soalList && soalList.length > 0 && jwb.jawaban_json) {
-            // Bersihkan jawaban dari internal flags
-            var cleanJawaban = {};
-            Object.keys(jwb.jawaban_json).forEach(function(k) {
-                if (!k.startsWith('_')) cleanJawaban[k] = jwb.jawaban_json[k];
-            });
-            var recalculated = hitungNilaiCbt(cleanJawaban, soalList, asm);
-            if (recalculated !== null && !isNaN(recalculated)) {
-                verifiedNilai = recalculated;
+    // 3. RECALCULATE nilai dari jawaban_json + asesmen_soal (gunakan soalList cache jika tersedia)
+    var verifiedNilai = (ctx.nilai !== undefined && ctx.nilai !== null) ? ctx.nilai : (jwb.nilai || 0);
+    if (ctx.nilai === undefined || ctx.nilai === null) {
+        try {
+            var soalList = ctx.soalList || null;
+            if (!soalList) {
+                const { data: fetchedSoal } = await supabaseClient.from('asesmen_soal')
+                    .select('*').eq('asesmen_id', asesmenId).order('nomor_soal', { ascending: true });
+                soalList = fetchedSoal;
             }
+
+            if (soalList && soalList.length > 0 && jwb.jawaban_json) {
+                var cleanJawaban = {};
+                Object.keys(jwb.jawaban_json).forEach(function(k) {
+                    if (!k.startsWith('_')) cleanJawaban[k] = jwb.jawaban_json[k];
+                });
+                var recalculated = hitungNilaiCbt(cleanJawaban, soalList, asm);
+                if (recalculated !== null && !isNaN(recalculated)) {
+                    verifiedNilai = recalculated;
+                }
+            }
+        } catch (calcErr) {
+            console.warn('[CBT Sync] Gagal recalculate nilai, gunakan nilai tersimpan:', calcErr);
         }
-    } catch (calcErr) {
-        console.warn('[CBT Sync] Gagal recalculate nilai, gunakan nilai tersimpan:', calcErr);
     }
 
     verifiedNilai = Math.round(verifiedNilai * 100) / 100;
-
-    // 4. Update nilai di cbt_jawaban_siswa jika berbeda dari yang tersimpan
-    if (verifiedNilai !== jwb.nilai) {
-        await supabaseClient.from('cbt_jawaban_siswa')
-            .update({ nilai: verifiedNilai }).eq('id', jawabanId);
-        console.log('[CBT Sync] Nilai dikoreksi dari', jwb.nilai, 'menjadi', verifiedNilai, 'untuk jawaban', jawabanId);
-    }
 
     // 5. Map tipe_ujian to nilai_akademik column
     var tipe = (asm.tipe_ujian || '').toUpperCase();
@@ -2515,16 +2678,17 @@ async function _syncSingleCbtNilai(jawabanId) {
     var siswaKelasId = jwb.siswa ? jwb.siswa.kelas_id : null;
     if (!siswaKelasId) return { success: false, error: 'Kelas siswa tidak ditemukan' };
 
-    // Find mapel_id by name matching
-    const { data: mapelMatch } = await supabaseClient.from('master_mapel')
-        .select('id').ilike('nama_mapel', asm.mata_pelajaran).limit(1);
-    var mapelId = (mapelMatch && mapelMatch.length > 0) ? mapelMatch[0].id : null;
+    var mapelId = ctx.mapelId || null;
+    if (!mapelId) {
+        const { data: mapelMatch } = await supabaseClient.from('master_mapel')
+            .select('id').ilike('nama_mapel', asm.mata_pelajaran).limit(1);
+        mapelId = (mapelMatch && mapelMatch.length > 0) ? mapelMatch[0].id : null;
+    }
     if (!mapelId) return { success: false, error: 'Mata pelajaran "' + asm.mata_pelajaran + '" tidak ditemukan di master data' };
 
     // 7. Upsert to nilai_akademik
     var tahun = asm.tahun_pelajaran || '';
     var semester = asm.semester || 'Ganjil';
-    // If tahun not set in asesmen, try from active year
     if (!tahun) {
         var lblYear = document.getElementById('lblActiveYear');
         tahun = lblYear ? lblYear.textContent : '';
@@ -2538,7 +2702,6 @@ async function _syncSingleCbtNilai(jawabanId) {
         siswa_id: jwb.siswa_id
     });
 
-    // Check if row already exists
     const { data: exRow } = await supabaseClient.from('nilai_akademik')
         .select('*')
         .eq('tahun_pelajaran', tahun)
@@ -2546,9 +2709,8 @@ async function _syncSingleCbtNilai(jawabanId) {
         .eq('kelas_id', siswaKelasId)
         .eq('mapel_id', mapelId)
         .eq('siswa_id', jwb.siswa_id)
-        .single();
-        
-    // If it's a new row, we must pass null for missing grades to override the default 0 in the DB schema
+        .maybeSingle();
+
     if (!exRow) {
         payload.nilai_sts = null;
         payload.nilai_sas = null;
@@ -2560,16 +2722,20 @@ async function _syncSingleCbtNilai(jawabanId) {
         payload.nilai_saj = exRow.nilai_saj;
         payload.nilai_sat = exRow.nilai_sat;
     }
-    
-    // Apply the actual update
+
     Object.assign(payload, updateObj);
 
     const { error: upsertErr } = await supabaseClient.from('nilai_akademik')
         .upsert(payload, { onConflict: 'tahun_pelajaran, semester, kelas_id, mapel_id, siswa_id' });
     if (upsertErr) return { success: false, error: upsertErr.message };
 
-    // 8. Mark as synced
-    await supabaseClient.from('cbt_jawaban_siswa').update({ nilai_synced: true }).eq('id', jawabanId);
+    // 8. Gabungkan update nilai (jika berubah) + nilai_synced = true dalam 1 query UPDATE
+    var syncUpdate = { nilai_synced: true };
+    if (verifiedNilai !== jwb.nilai) {
+        syncUpdate.nilai = verifiedNilai;
+        console.log('[CBT Sync] Nilai dikoreksi dari', jwb.nilai, 'menjadi', verifiedNilai, 'untuk jawaban', jawabanId);
+    }
+    await supabaseClient.from('cbt_jawaban_siswa').update(syncUpdate).eq('id', jawabanId);
 
     return { success: true, nama: jwb.siswa ? jwb.siswa.nama_lengkap : '', sesiId: jwb.sesi_id, nilai: verifiedNilai };
 }
@@ -2610,7 +2776,8 @@ async function cbtAutoEndSesiImmediate(sesiId, asesmenId) {
         var soalList = null;
         if (asesmenId) {
             const { data: asmData } = await supabaseClient.from('asesmen')
-                .select('id, bobot_pg, bobot_essay').eq('id', asesmenId).single();
+                .select('id, tipe_ujian, mata_pelajaran, kelas, tahun_pelajaran, semester, bobot_pg, bobot_essay')
+                .eq('id', asesmenId).single();
             asm = asmData;
             const { data: sList } = await supabaseClient.from('asesmen_soal')
                 .select('*').eq('asesmen_id', asesmenId).order('nomor_soal', { ascending: true });
@@ -2643,7 +2810,7 @@ async function cbtAutoEndSesiImmediate(sesiId, asesmenId) {
                     }).eq('id', pending[p].id);
 
                     if (typeof _syncSingleCbtNilai === 'function') {
-                        try { await _syncSingleCbtNilai(pending[p].id); } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
+                        try { await _syncSingleCbtNilai(pending[p].id, { soalList: soalList, asm: asm, nilai: nilai }); } catch(errSync) { console.warn('Auto sync nilai cbt error:', errSync); }
                     }
                 }
             }
@@ -2656,11 +2823,14 @@ async function cbtAutoEndSesiImmediate(sesiId, asesmenId) {
 }
 
 // Menjalankan pengecekan jadwal tutup ujian secara otomatis
+var _cbtScheduleCheckRunning = false;
 async function cbtScheduleChecker() {
+    if (document.hidden || _cbtScheduleCheckRunning) return;
     // Jalankan untuk admin, guru, dan kurikulum (case-insensitive)
     var role = (currentUser && currentUser.role ? currentUser.role : currentRole || '').toLowerCase();
     if (!['admin', 'guru', 'kurikulum'].includes(role)) return;
 
+    _cbtScheduleCheckRunning = true;
     try {
         var now = new Date();
         var isChanged = false;
@@ -2693,13 +2863,15 @@ async function cbtScheduleChecker() {
 
     } catch (e) {
         console.error('Schedule checker error:', e);
+    } finally {
+        _cbtScheduleCheckRunning = false;
     }
 }
 
-// Jalankan checker setiap 10 detik
-setInterval(cbtScheduleChecker, 10000);
+// Jalankan checker setiap 60 detik (hemat query saat banyak tab admin/kurikulum terbuka)
+setInterval(cbtScheduleChecker, 60000);
 // Jalankan langsung saat script siap
-setTimeout(cbtScheduleChecker, 2000);
+setTimeout(cbtScheduleChecker, 2500);
 
 // ================= BACK BUTTON GUARD =================
 var _cbtPopstateHandler = null;
@@ -2799,12 +2971,30 @@ async function cbtAutoResumeSession() {
             .select('id').eq('user_id', currentUser.id).single();
         if (siswaData) cbtSiswaId = siswaData.id;
 
+        // Gabungkan jawaban dari database dengan cache localStorage terbaru (jika reload sebelum batch 12 detik tersinkron)
+        var mergedJawaban = Object.assign({}, jwb.jawaban_json || {});
+        if (session.jawabanMap && typeof session.jawabanMap === 'object') {
+            Object.keys(session.jawabanMap).forEach(function (k) {
+                if (k === '_target_deadline') {
+                    // Hormati target deadline dari server jika ada
+                    if (!mergedJawaban._target_deadline) mergedJawaban._target_deadline = session.jawabanMap[k];
+                } else {
+                    mergedJawaban[k] = session.jawabanMap[k];
+                }
+            });
+        }
+
         // Langsung render UI ujian
-        await renderUiUjianCbt(session.asesmenId, jwb.sesi_id, session.jawabanId, jwb.jawaban_json || {});
+        await renderUiUjianCbt(session.asesmenId, jwb.sesi_id, session.jawabanId, mergedJawaban);
 
         // Pulihkan tab_switch_count dari database agar pelanggaran tetap terdeteksi pada resume
         if (jwb.tab_switch_count && jwb.tab_switch_count > 0) {
             cbtTabSwitchCount = jwb.tab_switch_count;
+        }
+        // Jika ada jawaban localStorage yang belum tersinkron ke DB, jadwalkan sync
+        if (buildCbtSaveSnapshot(mergedJawaban, cbtTabSwitchCount) !== buildCbtSaveSnapshot(jwb.jawaban_json || {}, jwb.tab_switch_count || 0)) {
+            _cbtPendingDirtyCount++;
+            triggerCbtImmediateSave(3000);
         }
 
         hideGlobalLoader();
