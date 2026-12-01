@@ -3188,7 +3188,7 @@
       <div class="dash-section-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
         <div>
           <h2>Manajemen Asesmen</h2>
-          <p>Kelola semua ujian siap uji, riwayat ujian, referensi bank soal, dan tempat sampah.</p>
+          <p>Kelola semua soal siap uji, soal ujian selesai, riwayat ujian, referensi bank soal, dan tempat sampah.</p>
         </div>
         <button class="btn btn-primary" onclick="bukaPilihanMetodeSoal()" style="padding:0.75rem 1.5rem; font-size:1rem;">
           <i data-lucide="plus-circle" style="width:20px;height:20px;margin-right:8px;"></i> Buat Ujian Baru
@@ -3196,29 +3196,33 @@
       </div>
 
       <div class="asesmen-tabs" style="display:flex; gap:1rem; border-bottom:2px solid #e2e8f0; margin-bottom:1.5rem; overflow-x:auto;">
-        <button class="asesmen-tab active" onclick="switchAsesmenTab('aktif', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid var(--primary-color); color:var(--primary-color); font-weight:700; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
-          <i data-lucide="radio" style="width:16px;height:16px;"></i> Ujian Siap Uji
+        <button class="asesmen-tab active" data-tab="aktif" onclick="switchAsesmenTab('aktif', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid var(--primary-color); color:var(--primary-color); font-weight:700; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
+          <i data-lucide="radio" style="width:16px;height:16px;"></i> Soal Siap Uji
           <span id="tabBadgeAktif" style="display:none; background:#10b981; color:#fff; font-size:0.75rem; padding:2px 8px; border-radius:10px; font-weight:700;">0</span>
         </button>
-        <button class="asesmen-tab" onclick="switchAsesmenTab('review', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
+        <button class="asesmen-tab" data-tab="selesai" onclick="switchAsesmenTab('selesai', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
+          <i data-lucide="calendar-check" style="width:16px;height:16px;"></i> Soal Ujian Selesai
+          <span id="tabBadgeSelesai" style="display:none; background:#0284c7; color:#fff; font-size:0.75rem; padding:2px 8px; border-radius:10px; font-weight:700;">0</span>
+        </button>
+        <button class="asesmen-tab" data-tab="review" onclick="switchAsesmenTab('review', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
           <i data-lucide="clipboard-check" style="width:16px;height:16px;"></i> Review & Draft Soal
           <span id="tabBadgeReview" style="display:none; background:#f59e0b; color:#fff; font-size:0.75rem; padding:2px 8px; border-radius:10px; font-weight:700;">0</span>
         </button>
-        <button class="asesmen-tab" onclick="switchAsesmenTab('salinan', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
-          <i data-lucide="copy" style="width:16px;height:16px;"></i> Salinan Terbit
+        <button class="asesmen-tab" data-tab="salinan" onclick="switchAsesmenTab('salinan', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
+          <i data-lucide="copy" style="width:16px;height:16px;"></i> Salinan Soal
           <span id="tabBadgeSalinan" style="display:none; background:#6366f1; color:#fff; font-size:0.75rem; padding:2px 8px; border-radius:10px; font-weight:700;">0</span>
         </button>
-        <button class="asesmen-tab" onclick="switchAsesmenTab('gform', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
+        <button class="asesmen-tab" data-tab="gform" onclick="switchAsesmenTab('gform', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
           <i data-lucide="file-spreadsheet" style="width:16px;height:16px;"></i> Cadangan Google Form
           <span id="tabBadgeGform" style="display:none; background:#059669; color:#fff; font-size:0.75rem; padding:2px 8px; border-radius:10px; font-weight:700;">0</span>
         </button>
-        <button class="asesmen-tab" onclick="switchAsesmenTab('riwayat', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
+        <button class="asesmen-tab" data-tab="riwayat" onclick="switchAsesmenTab('riwayat', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
           <i data-lucide="archive" style="width:16px;height:16px;"></i> Riwayat (Arsip)
         </button>
-        <button class="asesmen-tab" onclick="switchAsesmenTab('referensi', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
+        <button class="asesmen-tab" data-tab="referensi" onclick="switchAsesmenTab('referensi', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
           <i data-lucide="book-marked" style="width:16px;height:16px;"></i> Bank Soal
         </button>
-        <button class="asesmen-tab" onclick="switchAsesmenTab('sampah', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
+        <button class="asesmen-tab" data-tab="sampah" onclick="switchAsesmenTab('sampah', this)" style="padding:0.75rem 1rem; background:transparent; border:none; border-bottom:3px solid transparent; color:var(--text-light); font-weight:600; font-size:1rem; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:6px;">
           <i data-lucide="trash-2" style="width:16px;height:16px;"></i> Tong Sampah
           <span id="tabBadgeSampah" style="display:none; background:#ef4444; color:#fff; font-size:0.75rem; padding:2px 8px; border-radius:10px; font-weight:700;">0</span>
         </button>
@@ -3870,8 +3874,8 @@
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
           <div>
-            <h3 style="margin:0;"><i data-lucide="radio" style="width:20px;height:20px;color:#10b981;vertical-align:middle;margin-right:8px;"></i>Ujian Siap Uji (Aktif di CBT)</h3>
-            <p style="margin:0.2rem 0 0 0;font-size:0.85rem;color:var(--text-light);">Daftar ujian yang telah disetujui & aktif untuk dikerjakan siswa di CBT Native.</p>
+            <h3 style="margin:0;"><i data-lucide="radio" style="width:20px;height:20px;color:#10b981;vertical-align:middle;margin-right:8px;"></i>Soal Siap Uji (Aktif di CBT)</h3>
+            <p style="margin:0.2rem 0 0 0;font-size:0.85rem;color:var(--text-light);">Daftar soal yang telah disetujui &amp; siap dikerjakan siswa di CBT Native (jadwal hari ini atau mendatang).</p>
           </div>
           <span style="font-size:.85rem;color:var(--text-light);" id="asesmenCount">0 asesmen</span>
         </div>
@@ -3892,6 +3896,42 @@
               </tr>
             </thead>
             <tbody id="asesmenTableBody">
+              <tr>
+                <td colspan="10" style="text-align:center;padding:2rem;color:var(--text-light)">Memuat...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== SECTION: SOAL UJIAN SELESAI (TANGGAL TERLEWAT) ========== -->
+    <section id="sectionSoalUjianSelesai" class="dash-section" style="display:none;">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;flex-wrap:wrap;gap:0.75rem;">
+          <div>
+            <h3 style="margin:0;"><i data-lucide="calendar-check" style="width:20px;height:20px;color:#0284c7;vertical-align:middle;margin-right:8px;"></i>Soal Ujian Selesai</h3>
+            <p style="margin:0.2rem 0 0 0;font-size:0.85rem;color:var(--text-light);">Daftar soal yang tanggal pelaksanaannya sudah terlewat dari hari ini. Nilai, analisis butir soal, dan arsip tetap dapat dikelola di sini.</p>
+          </div>
+          <span style="font-size:.85rem;color:var(--text-light);" id="asesmenSelesaiCount">0 asesmen</span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="dash-table">
+            <thead>
+              <tr>
+                <th style="width:40px">No</th>
+                <th>Judul Ujian</th>
+                <th>Mapel</th>
+                <th>Kelas</th>
+                <th style="width:70px">Tipe</th>
+                <th style="width:110px">Tanggal Ujian</th>
+                <th style="width:70px">Soal</th>
+                <th style="width:115px">Status</th>
+                <th>Akses Link</th>
+                <th style="width:160px;text-align:center;white-space:nowrap;">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="asesmenSelesaiTableBody">
               <tr>
                 <td colspan="10" style="text-align:center;padding:2rem;color:var(--text-light)">Memuat...</td>
               </tr>
@@ -3963,7 +4003,7 @@
               <i data-lucide="copy" style="width:26px;height:26px; color: #fff;"></i>
             </div>
             <div>
-              <h3 style="font-size: 1.2rem; font-weight: 800; margin: 0; color: white;">Salinan Soal Terbit (Cadangan)</h3>
+              <h3 style="font-size: 1.2rem; font-weight: 800; margin: 0; color: white;">Salinan Soal (Cadangan)</h3>
               <p style="margin: 0.2rem 0 0 0; color: #e0e7ff; font-size: 0.88rem;" id="salinanSubtitle">
                 Arsip salinan otomatis dari soal yang telah diterbitkan ke CBT Native. Dapat diedit untuk ujian susulan atau angkatan baru.
               </p>
@@ -8093,11 +8133,11 @@
   <!-- App JS (Modular) -->
   <script src="js/utils.js?v=20261129_sesi_fix"></script>
   <script src="js/auth.js"></script>
-  <script src="js/master_data.js?v=20261201_disk_io_v2"></script>
+  <script src="js/master_data.js?v=20261202_asesmen_tabs_v2"></script>
   <script src="js/keuangan.js"></script>
-  <script src="js/asesmen.js"></script>
-  <script src="js/dashboard_ui.js?v=20261201_disk_io_v2"></script>
-  <script src="js/asesmen_tabs.js?v=20261130_gform_tarik"></script>
+  <script src="js/asesmen.js?v=20261202_asesmen_tabs_v2"></script>
+  <script src="js/dashboard_ui.js?v=20261202_asesmen_tabs_v2"></script>
+  <script src="js/asesmen_tabs.js?v=20261202_asesmen_tabs_v2"></script>
   <script src="js/cbt_native.js?v=20261201_disk_io_v2"></script>
   <script src="js/wali_kelas.js"></script>
 
