@@ -124,8 +124,8 @@ async function initDashboard() {
         // Setup Jeda Pemeliharaan Auto Kick (Interval diperpanjang ke 2 menit untuk hemat Disk IO 85+ siswa)
         if (currentRole !== 'admin' && currentRole !== 'kurikulum') {
             setInterval(async function () {
-                // Jangan cek jika siswa sedang aktif di dalam layar ujian penuh CBT
-                if (document.getElementById('cbtFullscreen')) return;
+                // Jangan cek jika tab sedang tidak aktif atau siswa sedang di layar ujian penuh CBT
+                if (document.hidden || document.getElementById('cbtFullscreen')) return;
                 try {
                     const { data: maint } = await supabaseClient.from('system_settings').select('value').eq('key', 'maintenance_mode').single();
                     if (maint && maint.value === 'true') {
