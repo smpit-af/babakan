@@ -13,6 +13,11 @@ async function archiveAsesmen(id) {
 
             showToast('Asesmen berhasil diarsipkan!', 'success');
             loadAsesmenList();
+            if (typeof loadAsesmenList === 'function') loadAsesmenList();
+            var secSelesai = document.getElementById('sectionSoalUjianSelesai');
+            if (secSelesai && secSelesai.style.display !== 'none' && typeof loadAsesmenSelesaiList === 'function') {
+                loadAsesmenSelesaiList();
+            }
         } catch (e) { showToast('Gagal mengarsipkan: ' + e.message, 'error'); }
         finally { hideGlobalLoader(); }
     });
@@ -67,7 +72,7 @@ async function loadArsipAsesmen() {
         await populateArsipFilters();
         isArsipFilterPopulated = true;
     }
-    
+
     var tbody = document.getElementById('arsipAsesmenTbody');
     var countEl = document.getElementById('arsipAsesmenCount');
     if (!tbody) return;
