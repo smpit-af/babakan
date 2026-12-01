@@ -2972,6 +2972,8 @@ async function loadPenilaianTable() {
     document.getElementById('btnResetNilaiSemua').style.display = 'none';
     var btnPub = document.getElementById('btnPublikasikanNilaiSemua');
     if (btnPub) btnPub.style.display = 'none';
+    var btnCetak = document.getElementById('btnCetakPdfPenilaian');
+    if (btnCetak) btnCetak.style.display = 'none';
 
     try {
         var kelasObj = masterKelasList.find(function (k) { return k.id === filterKelas; });
@@ -3095,6 +3097,8 @@ async function loadPenilaianTable() {
         document.getElementById('btnResetNilaiSemua').style.display = 'inline-flex';
         var btnPub = document.getElementById('btnPublikasikanNilaiSemua');
         if (btnPub) btnPub.style.display = 'inline-flex';
+        var btnCetak = document.getElementById('btnCetakPdfPenilaian');
+        if (btnCetak) btnCetak.style.display = 'inline-flex';
 
         if (window.lucide) lucide.createIcons();
 
@@ -3235,6 +3239,250 @@ async function saveSemuaNilai() {
         btnSimpan.innerHTML = originalText;
         if (window.lucide) lucide.createIcons();
     }
+}
+
+// ============================================================
+// CETAK PDF DAFTAR NILAI AKADEMIK (STS, SAS, SAJ, SAT)
+// ============================================================
+function cetakPdfInputPenilaian() {
+    var filterTahun = document.getElementById('filterPenilaianTahun') ? document.getElementById('filterPenilaianTahun').value : '';
+    var filterSemester = document.getElementById('filterPenilaianSemester') ? document.getElementById('filterPenilaianSemester').value : '';
+    var filterKelas = document.getElementById('filterPenilaianKelas') ? document.getElementById('filterPenilaianKelas').value : '';
+    var filterMapel = document.getElementById('filterPenilaianMapel') ? document.getElementById('filterPenilaianMapel').value : '';
+
+    var kelasSelect = document.getElementById('filterPenilaianKelas');
+    var mapelSelect = document.getElementById('filterPenilaianMapel');
+    var kelasNama = (kelasSelect && kelasSelect.selectedIndex >= 0) ? kelasSelect.options[kelasSelect.selectedIndex].text : '-';
+    var mapelNama = (mapelSelect && mapelSelect.selectedIndex >= 0) ? mapelSelect.options[mapelSelect.selectedIndex].text : '-';
+
+    if (!filterKelas || !filterMapel || !filterTahun || !filterSemester) {
+        showToast('Pilih Tahun, Semester, Kelas, dan Mata Pelajaran terlebih dahulu lalu klik Tampilkan Siswa!', 'warning');
+        return;
+    }
+
+    var trs = document.querySelectorAll('#penilaianTableBody .tr-penilaian');
+    if (!trs || trs.length === 0) {
+        showToast('Data siswa belum dimuat. Silakan klik tombol "Tampilkan Siswa" terlebih dahulu.', 'warning');
+        return;
+    }
+
+    var kelasObj = (typeof masterKelasList !== 'undefined' && masterKelasList) ? masterKelasList.find(function(k) { return k.id === filterKelas; }) : null;
+    var isKelas9 = kelasObj && kelasObj.tingkat === 9;
+    var kkmVal = (typeof penilaianState !== 'undefined' && penilaianState && penilaianState.currentKkm) ? penilaianState.currentKkm : '-';
+
+    // Baca data setiap baris siswa dari tabel
+    var dataRows = [];
+    var totalNilaiAkhir = 0;
+    var countNilaiAkhir = 0;
+    var highestNilai = -1;
+    var lowestNilai = 999;
+    var countTuntas = 0;
+    var countBelumTuntas = 0;
+
+    trs.forEach(function(tr, idx) {
+        var tdNama = tr.children[1];
+        var namaSiswa = tdNama ? (tdNama.childNodes[0] ? tdNama.childNodes[0].textContent.trim() : tdNama.innerText.trim()) : '-';
+        namaSiswa = namaSiswa.split('\n')[0].trim();
+
+        var inputSts = tr.querySelector('.val-sts') ? tr.querySelector('.val-sts').value.trim() : '';
+        var inputSas = tr.querySelector('.val-sas') ? tr.querySelector('.val-sas').value.trim() : '';
+        var inputSaj = tr.querySelector('.val-saj') ? tr.querySelector('.val-saj').value.trim() : '';
+        var inputSat = tr.querySelector('.val-sat') ? tr.querySelector('.val-sat').value.trim() : '';
+
+        var tdRata = tr.querySelector('.td-rata');
+        var valRata = tdRata ? tdRata.textContent.trim() : '-';
+
+        var valRataSmt1 = '-';
+        var valRataAkhir = '-';
+        if (filterSemester === 'Genap') {
+            var tdSmt1 = tr.querySelector('.val-rata-smt1');
+            valRataSmt1 = tdSmt1 ? tdSmt1.textContent.trim() : '-';
+            var tdAkhir = tr.querySelector('.td-rata-akhir');
+            valRataAkhir = tdAkhir ? tdAkhir.textContent.trim() : '-';
+        }
+
+        var tdKet = tr.querySelector('.td-ket');
+        var ketText = tdKet ? tdKet.textContent.trim() : '-';
+
+        // Hitung statistik
+        var checkScore = (filterSemester === 'Genap' && valRataAkhir !== '-') ? parseFloat(valRataAkhir) : (valRata !== '-' ? parseFloat(valRata) : null);
+        if (checkScore !== null && !isNaN(checkScore)) {
+            totalNilaiAkhir += checkScore;
+            countNilaiAkhir++;
+            if (checkScore > highestNilai) highestNilai = checkScore;
+            if (checkScore < lowestNilai) lowestNilai = checkScore;
+        }
+
+        if (ketText.toLowerCase().indexOf('lulus') !== -1 || ketText.toLowerCase().indexOf('tuntas') !== -1) {
+            countTuntas++;
+        } else if (ketText !== '-' && ketText !== '') {
+            countBelumTuntas++;
+        }
+
+        dataRows.push({
+            no: idx + 1,
+            nama: namaSiswa,
+            sts: inputSts || '-',
+            sas: inputSas || '-',
+            saj: inputSaj || '-',
+            sat: inputSat || '-',
+            rata: valRata,
+            rataSmt1: valRataSmt1,
+            rataAkhir: valRataAkhir,
+            ket: ketText
+        });
+    });
+
+    var avgKelas = countNilaiAkhir > 0 ? (totalNilaiAkhir / countNilaiAkhir).toFixed(1) : '-';
+    var maxKelas = highestNilai !== -1 ? highestNilai : '-';
+    var minKelas = lowestNilai !== 999 ? lowestNilai : '-';
+
+    // Header Kolom Tabel Cetak
+    var thHtml = '<th style="width:35px;">No</th><th style="text-align:left;">Nama Lengkap Siswa</th><th style="width:50px;">KKM</th>';
+    if (filterSemester === 'Ganjil') {
+        thHtml += '<th style="width:80px;">STS Ganjil</th><th style="width:80px;">SAS</th><th style="width:90px;">Rata-Rata</th><th style="width:90px;">Keterangan</th>';
+    } else {
+        var kolomAkhir = isKelas9 ? 'SAJ' : 'SAT';
+        thHtml += '<th style="width:75px;">STS Genap</th><th style="width:75px;">' + kolomAkhir + '</th><th style="width:80px;">Rata Smt 2</th><th style="width:80px;">Rata Smt 1</th><th style="width:90px;">Rata Akhir</th><th style="width:90px;">Keterangan</th>';
+    }
+
+    // Baris Isi Tabel Cetak
+    var tbHtml = dataRows.map(function(r) {
+        var rowCols = '<td style="text-align:center;">' + r.no + '</td>' +
+            '<td style="text-align:left;font-weight:600;">' + escHtml(r.nama) + '</td>' +
+            '<td style="text-align:center;">' + kkmVal + '</td>';
+
+        if (filterSemester === 'Ganjil') {
+            rowCols += '<td style="text-align:center;">' + r.sts + '</td>' +
+                '<td style="text-align:center;">' + r.sas + '</td>' +
+                '<td style="text-align:center;font-weight:bold;">' + r.rata + '</td>' +
+                '<td style="text-align:center;">' + r.ket + '</td>';
+        } else {
+            var valAkhirCol = isKelas9 ? r.saj : r.sat;
+            rowCols += '<td style="text-align:center;">' + r.sts + '</td>' +
+                '<td style="text-align:center;">' + valAkhirCol + '</td>' +
+                '<td style="text-align:center;">' + r.rata + '</td>' +
+                '<td style="text-align:center;">' + r.rataSmt1 + '</td>' +
+                '<td style="text-align:center;font-weight:bold;background:#f8fafc;">' + r.rataAkhir + '</td>' +
+                '<td style="text-align:center;">' + r.ket + '</td>';
+        }
+
+        return '<tr>' + rowCols + '</tr>';
+    }).join('');
+
+    // Format Tanggal Indonesia
+    var today = new Date();
+    var months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    var tglCetak = today.getDate() + ' ' + months[today.getMonth()] + ' ' + today.getFullYear();
+    var guruPengampu = (typeof currentUser !== 'undefined' && currentUser && currentUser.nama_lengkap) ? currentUser.nama_lengkap : '________________________';
+
+    var printWindow = window.open('', '_blank');
+    if (!printWindow) {
+        showToast('Pop-up terblokir oleh browser. Harap izinkan pop-up untuk mencetak PDF.', 'error');
+        return;
+    }
+
+    printWindow.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8">' +
+        '<title>Daftar Nilai - ' + escHtml(mapelNama) + ' - Kelas ' + escHtml(kelasNama) + ' (' + filterSemester + ')</title>' +
+        '<style>' +
+        '* { margin:0; padding:0; box-sizing:border-box; }' +
+        'body { font-family: "Times New Roman", Times, serif; padding: 12mm 15mm; color: #000; font-size: 10pt; line-height: 1.4; }' +
+        '.kop { display:flex; align-items:center; gap:16px; border-bottom:3px double #000; padding-bottom:8px; margin-bottom:12px; }' +
+        '.kop img { width:75px; height:75px; object-fit:contain; }' +
+        '.kop-text { flex:1; text-align:center; }' +
+        '.kop-text h1 { font-size:16pt; margin:0; letter-spacing:0.5px; font-weight:bold; }' +
+        '.kop-text .status { font-size:9.5pt; font-weight:bold; margin:1px 0; }' +
+        '.kop-text .sk { font-size:8.5pt; font-weight:bold; margin:1px 0; }' +
+        '.kop-text .nss { font-size:9.5pt; font-weight:bold; margin:1px 0; }' +
+        '.kop-text .alamat { font-size:8pt; margin:1px 0; }' +
+        '.title-doc { text-align:center; font-size:12pt; font-weight:bold; text-decoration:underline; margin:12px 0 10px; letter-spacing:0.5px; text-transform:uppercase; }' +
+        '.info-meta { width:100%; border-collapse:collapse; margin-bottom:12px; font-size:9.5pt; }' +
+        '.info-meta td { padding:2px 6px; vertical-align:top; }' +
+        'table.nilai-table { width:100%; border-collapse:collapse; font-size:9.5pt; margin-top:8px; }' +
+        'table.nilai-table th, table.nilai-table td { border:1px solid #000; padding:4px 6px; }' +
+        'table.nilai-table th { background:#f1f5f9; text-align:center; font-weight:bold; }' +
+        'table.stat-table { width:100%; border-collapse:collapse; font-size:9pt; margin-top:10px; margin-bottom:15px; }' +
+        'table.stat-table td { border:1px solid #cbd5e1; padding:4px 8px; background:#f8fafc; }' +
+        '.ttd-container { margin-top:25px; display:flex; justify-content:space-between; font-size:9.5pt; page-break-inside:avoid; }' +
+        '.ttd-box { text-align:center; width:220px; }' +
+        '.ttd-space { height:55px; }' +
+        '@page { size: A4 portrait; margin: 10mm 12mm; }' +
+        '@media print { body { padding:0; -webkit-print-color-adjust:exact; print-color-adjust:exact; } }' +
+        '</style>' +
+        '</head><body>' +
+
+        // KOP SURAT RESMI
+        '<div class="kop">' +
+        '<img src="img/logo.png" alt="Logo SMPIT AL-FATHONAH" onerror="this.style.display=\'none\'" />' +
+        '<div class="kop-text">' +
+        '<h1>SMP IT AL-FATHONAH BABAKAN</h1>' +
+        '<p class="status">STATUS : &quot;TERAKREDITASI&quot;</p>' +
+        '<p class="sk">SK BAP S/M No : 02.00/322/BAP-SM/XI/2013</p>' +
+        '<p class="nss">NSS: 202 021 704 006 &nbsp;&nbsp;&nbsp; NPSN: 20 25 38 92</p>' +
+        '<p class="alamat">Jalan H. Mastra (Ponpes Al-Fathonah) No. 04 Desa Kudukeras Kec. Babakan Kab. Cirebon 45191</p>' +
+        '<p class="alamat">Tlp./ Fax. (0231) 661960 &nbsp; Hp. 085 323 056 221</p>' +
+        '</div></div>' +
+
+        // JUDUL DOKUMEN
+        '<div class="title-doc">Daftar Nilai Asesmen Sumatif Siswa (' + (filterSemester === 'Ganjil' ? 'STS & SAS' : (isKelas9 ? 'STS & SAJ' : 'STS & SAT')) + ')</div>' +
+
+        // METADATA
+        '<table class="info-meta">' +
+        '<tr>' +
+        '<td style="width:18%;">Mata Pelajaran</td><td style="width:2%;">:</td><td style="width:35%;"><strong>' + escHtml(mapelNama) + '</strong></td>' +
+        '<td style="width:18%;">Tahun Pelajaran</td><td style="width:2%;">:</td><td style="width:25%;"><strong>' + escHtml(filterTahun) + '</strong></td>' +
+        '</tr>' +
+        '<tr>' +
+        '<td>Kelas</td><td>:</td><td><strong>' + escHtml(kelasNama) + '</strong></td>' +
+        '<td>Semester</td><td>:</td><td><strong>' + escHtml(filterSemester) + '</strong></td>' +
+        '</tr>' +
+        '<tr>' +
+        '<td>Kriteria Ketuntasan (KKM)</td><td>:</td><td><strong>' + kkmVal + '</strong></td>' +
+        '<td>Total Peserta</td><td>:</td><td><strong>' + dataRows.length + ' Siswa</strong></td>' +
+        '</tr>' +
+        '</table>' +
+
+        // TABEL NILAI
+        '<table class="nilai-table">' +
+        '<thead><tr>' + thHtml + '</tr></thead>' +
+        '<tbody>' + tbHtml + '</tbody>' +
+        '</table>' +
+
+        // REKAP STATISTIK
+        '<table class="stat-table">' +
+        '<tr>' +
+        '<td><strong>Rata-Rata Kelas:</strong> ' + avgKelas + '</td>' +
+        '<td><strong>Nilai Tertinggi:</strong> ' + maxKelas + '</td>' +
+        '<td><strong>Nilai Terendah:</strong> ' + minKelas + '</td>' +
+        '<td><strong>Tuntas:</strong> ' + countTuntas + ' Siswa</td>' +
+        '<td><strong>Belum Tuntas:</strong> ' + countBelumTuntas + ' Siswa</td>' +
+        '</tr>' +
+        '</table>' +
+
+        // TANDA TANGAN KEPALA SEKOLAH & GURU
+        '<div class="ttd-container">' +
+        '<div class="ttd-box">' +
+        '<p>Mengetahui,</p>' +
+        '<p>Kepala Sekolah</p>' +
+        '<div class="ttd-space"></div>' +
+        '<p style="font-weight:bold;text-decoration:underline;">___________________________</p>' +
+        '<p>NIP. ____________________</p>' +
+        '</div>' +
+        '<div class="ttd-box">' +
+        '<p>Cirebon, ' + tglCetak + '</p>' +
+        '<p>Guru Mata Pelajaran,</p>' +
+        '<div class="ttd-space"></div>' +
+        '<p style="font-weight:bold;text-decoration:underline;">' + escHtml(guruPengampu) + '</p>' +
+        '<p>NIP. ____________________</p>' +
+        '</div>' +
+        '</div>' +
+
+        '<script>' +
+        'window.onload = function() { setTimeout(function(){ window.print(); }, 400); };' +
+        '</script>' +
+        '</body></html>'
+    );
+    printWindow.document.close();
 }
 
 async function publikasikanNilaiSiswa(siswaId, namaLengkap) {
@@ -5649,6 +5897,39 @@ async function saveAsesmenConfig() {
     } catch (e) { showToast('Gagal: ' + e.message, 'error'); }
 }
 
+// Helper: ambil jumlah soal per asesmen dalam 1 query (hindari N+1 count: 'exact' yang membebani Disk IO)
+async function fetchAsesmenSoalCounts(asesmenIds) {
+    var countMap = {};
+    if (!asesmenIds || asesmenIds.length === 0 || !supabaseClient) return countMap;
+    try {
+        const { data: rpcData, error: rpcErr } = await supabaseClient.rpc('get_asesmen_soal_counts', {
+            p_asesmen_ids: asesmenIds
+        });
+        if (!rpcErr && Array.isArray(rpcData)) {
+            rpcData.forEach(function (r) {
+                countMap[r.asesmen_id] = parseInt(r.total, 10) || 0;
+            });
+            return countMap;
+        }
+    } catch (eRpc) { }
+
+    // Fallback: batch query ringan per 15 asesmen (aman dari limit 1000 baris PostgREST)
+    var chunkSize = 15;
+    for (var i = 0; i < asesmenIds.length; i += chunkSize) {
+        var chunk = asesmenIds.slice(i, i + chunkSize);
+        const { data: rows } = await supabaseClient
+            .from('asesmen_soal')
+            .select('asesmen_id')
+            .in('asesmen_id', chunk);
+        if (rows) {
+            rows.forEach(function (r) {
+                countMap[r.asesmen_id] = (countMap[r.asesmen_id] || 0) + 1;
+            });
+        }
+    }
+    return countMap;
+}
+
 // --- Load Daftar Asesmen Aktif (Tab 1: Siap Uji di CBT) ---
 async function loadAsesmenList() {
     var tbody = document.getElementById('asesmenTableBody');
@@ -5694,13 +5975,7 @@ async function loadAsesmenList() {
             return;
         }
 
-        var countMap = {};
-        await Promise.all(asesmenList.map(async function (a) {
-            const { count } = await supabaseClient.from('asesmen_soal')
-                .select('id', { count: 'exact', head: true })
-                .eq('asesmen_id', a.id);
-            countMap[a.id] = count || 0;
-        }));
+        var countMap = await fetchAsesmenSoalCounts(asesmenList.map(function (a) { return a.id; }));
 
         tbody.innerHTML = asesmenList.map(function (a, i) {
             var statusBadge = '<span style="background:rgba(16,185,129,0.15);color:#059669;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="radio" style="width:12px;height:12px;"></i> Siap Uji</span>';
@@ -5818,11 +6093,7 @@ async function loadReviewDraftList() {
             return;
         }
 
-        var countMap = {};
-        await Promise.all(displayList.map(async function (a) {
-            const { count } = await supabaseClient.from('asesmen_soal').select('id', { count: 'exact', head: true }).eq('asesmen_id', a.id);
-            countMap[a.id] = count || 0;
-        }));
+        var countMap = await fetchAsesmenSoalCounts(displayList.map(function (a) { return a.id; }));
 
         tbody.innerHTML = displayList.map(function (a, i) {
             var jml = countMap[a.id] || 0;
@@ -5927,11 +6198,7 @@ async function loadSalinanTerbitList() {
             return;
         }
 
-        var countMap = {};
-        await Promise.all(displayList.map(async function (a) {
-            const { count } = await supabaseClient.from('asesmen_soal').select('id', { count: 'exact', head: true }).eq('asesmen_id', a.id);
-            countMap[a.id] = count || 0;
-        }));
+        var countMap = await fetchAsesmenSoalCounts(displayList.map(function (a) { return a.id; }));
 
         tbody.innerHTML = displayList.map(function (a, i) {
             var jml = countMap[a.id] || 0;
@@ -7074,8 +7341,8 @@ async function loadSoalUjian() {
             if (sesi && sesi.status === 'berjalan') {
                 if (isExpired) {
                     a._ujian_status = 'kadaluarsa';
-                    // Auto-close sesi di database jika belum sempat tertutup
-                    if (typeof cbtAutoEndSesiImmediate === 'function') {
+                    // Auto-close sesi hanya dari sisi Admin/Guru/Kurikulum (jangan dipicu oleh 85+ siswa bersamaan)
+                    if (currentRole !== 'siswa' && typeof cbtAutoEndSesiImmediate === 'function') {
                         cbtAutoEndSesiImmediate(sesi.id, a.id);
                     }
                 } else {
@@ -8092,30 +8359,90 @@ async function saveDraftAsesmen(source) {
             document.getElementById('builderTitle').textContent = 'Edit Asesmen (Draft)';
         }
 
-        // Delete existing soal then re-insert
-        await supabaseClient.from('asesmen_soal').delete().eq('asesmen_id', asesmenId);
+        // Simpan butir soal secara diferensial (hanya update/insert/delete yang berubah agar hemat Disk IO)
+        var desiredRows = asesmenBuilderSoalList.map(function (s, i) {
+            var row = {
+                asesmen_id: asesmenId,
+                nomor_soal: i + 1,
+                tipe_soal: s.tipe,
+                naskah_soal: s.naskah || '',
+                gambar_url: s.gambar_url || null,
+                opsi_a: s.tipe === 'pg' ? (s.opsi_a || '') : null,
+                opsi_b: s.tipe === 'pg' ? (s.opsi_b || '') : null,
+                opsi_c: s.tipe === 'pg' ? (s.opsi_c || '') : null,
+                opsi_d: s.tipe === 'pg' ? (s.opsi_d || '') : null,
+                kunci_jawaban: s.kunci || null
+            };
+            return { id: s.id || null, payload: row };
+        });
 
-        if (asesmenBuilderSoalList.length > 0) {
-            var soalRows = asesmenBuilderSoalList.map(function (s, i) {
-                var row = {
-                    asesmen_id: asesmenId,
-                    nomor_soal: i + 1,
-                    tipe_soal: s.tipe,
-                    naskah_soal: s.naskah || '',
-                    gambar_url: s.gambar_url || null
-                };
-                if (s.tipe === 'pg') {
-                    row.opsi_a = s.opsi_a || '';
-                    row.opsi_b = s.opsi_b || '';
-                    row.opsi_c = s.opsi_c || '';
-                    row.opsi_d = s.opsi_d || '';
-                    row.kunci_jawaban = s.kunci || null;
-                } else if (s.tipe === 'essay') {
-                    row.kunci_jawaban = s.kunci || null;
+        var existingRows = [];
+        if (existingId) {
+            const { data: exSoal } = await supabaseClient
+                .from('asesmen_soal')
+                .select('id, nomor_soal, tipe_soal, naskah_soal, opsi_a, opsi_b, opsi_c, opsi_d, kunci_jawaban, gambar_url')
+                .eq('asesmen_id', asesmenId)
+                .order('nomor_soal', { ascending: true });
+            existingRows = exSoal || [];
+        }
+
+        var existingById = {};
+        existingRows.forEach(function (r) { existingById[r.id] = r; });
+
+        var matchedIds = {};
+        var toInsert = [];
+        var toUpdate = [];
+
+        desiredRows.forEach(function (item, idx) {
+            var targetEx = (item.id && existingById[item.id]) ? existingById[item.id] : null;
+            if (!targetEx && !item.id && idx < existingRows.length && !matchedIds[existingRows[idx].id]) {
+                targetEx = existingRows[idx];
+            }
+
+            if (targetEx) {
+                matchedIds[targetEx.id] = true;
+                var p = item.payload;
+                var isDiff = (
+                    targetEx.nomor_soal !== p.nomor_soal ||
+                    (targetEx.tipe_soal || '') !== (p.tipe_soal || '') ||
+                    (targetEx.naskah_soal || '') !== (p.naskah_soal || '') ||
+                    (targetEx.gambar_url || null) !== (p.gambar_url || null) ||
+                    (targetEx.opsi_a || null) !== (p.opsi_a || null) ||
+                    (targetEx.opsi_b || null) !== (p.opsi_b || null) ||
+                    (targetEx.opsi_c || null) !== (p.opsi_c || null) ||
+                    (targetEx.opsi_d || null) !== (p.opsi_d || null) ||
+                    (targetEx.kunci_jawaban || null) !== (p.kunci_jawaban || null)
+                );
+                if (isDiff) {
+                    toUpdate.push({ id: targetEx.id, payload: p });
                 }
-                return row;
-            });
-            const { error: soalErr } = await supabaseClient.from('asesmen_soal').insert(soalRows);
+            } else {
+                toInsert.push(item.payload);
+            }
+        });
+
+        var toDeleteIds = existingRows
+            .filter(function (r) { return !matchedIds[r.id]; })
+            .map(function (r) { return r.id; });
+
+        if (toDeleteIds.length > 0) {
+            const { error: delErr } = await supabaseClient.from('asesmen_soal').delete().in('id', toDeleteIds);
+            if (delErr) throw delErr;
+        }
+        if (toUpdate.length > 0) {
+            var updChunk = 10;
+            for (var u = 0; u < toUpdate.length; u += updChunk) {
+                var slice = toUpdate.slice(u, u + updChunk);
+                var updResults = await Promise.all(slice.map(function (it) {
+                    return supabaseClient.from('asesmen_soal').update(it.payload).eq('id', it.id);
+                }));
+                for (var ur = 0; ur < updResults.length; ur++) {
+                    if (updResults[ur].error) throw updResults[ur].error;
+                }
+            }
+        }
+        if (toInsert.length > 0) {
+            const { error: soalErr } = await supabaseClient.from('asesmen_soal').insert(toInsert);
             if (soalErr) throw soalErr;
         }
 
