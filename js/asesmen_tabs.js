@@ -20,7 +20,7 @@ function switchAsesmenTab(tabId, btnElement) {
     if(!contentArea) return;
 
     // 2. Hide all related sections and move them to contentArea if not already
-    var sections = ['sectionDaftarUjianAktif', 'sectionReviewDraftSoal', 'sectionSalinanTerbit', 'sectionCadanganGoogleForm', 'sectionArsipAsesmen', 'sectionBankSoal', 'sectionSampahAsesmen'];
+    var sections = ['sectionDaftarUjianAktif', 'sectionSoalUjianSelesai', 'sectionReviewDraftSoal', 'sectionSalinanTerbit', 'sectionCadanganGoogleForm', 'sectionArsipAsesmen', 'sectionBankSoal', 'sectionSampahAsesmen'];
     sections.forEach(function(id) {
         var el = document.getElementById(id);
         if(el) {
@@ -35,6 +35,10 @@ function switchAsesmenTab(tabId, btnElement) {
     if(tabId === 'aktif') {
         activeEl = document.getElementById('sectionDaftarUjianAktif');
         if(typeof loadAsesmenList === 'function') loadAsesmenList();
+    }
+    if(tabId === 'selesai') {
+        activeEl = document.getElementById('sectionSoalUjianSelesai');
+        if(typeof loadAsesmenSelesaiList === 'function') loadAsesmenSelesaiList();
     }
     if(tabId === 'review') {
         activeEl = document.getElementById('sectionReviewDraftSoal');
@@ -75,7 +79,7 @@ window.showSection = function(sectionId, element) {
     }
     
     if (sectionId === 'sectionManajemenAsesmen') {
-        var firstTab = document.querySelector('.asesmen-tab');
+        var firstTab = document.querySelector('.asesmen-tab[data-tab="aktif"]') || document.querySelector('.asesmen-tab');
         if (firstTab) {
             switchAsesmenTab('aktif', firstTab);
         }
