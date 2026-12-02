@@ -6080,9 +6080,13 @@ function _renderTerbitAsesmenRows(list, countMap, isSelesaiTab) {
         : '<span style="background:rgba(16,185,129,0.15);color:#059669;padding:3px 10px;border-radius:12px;font-size:0.75rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="radio" style="width:12px;height:12px;"></i> Siap Uji</span>';
 
     return list.map(function (a, i) {
+        var isGformOn = Boolean(a.google_form_url && a.gform_aktif === true);
         var linkHtml = '<div style="display:flex;flex-direction:column;gap:.25rem;">' +
-            '<span style="color:#3b82f6;font-size:.82rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="monitor" style="width:12px;height:12px;"></i> CBT Native</span>' +
-            '</div>';
+            '<span style="color:#3b82f6;font-size:.82rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="monitor" style="width:12px;height:12px;"></i> CBT Native</span>';
+        if (a.google_form_url) {
+            linkHtml += '<span style="color:' + (isGformOn ? '#059669' : '#64748b') + ';font-size:.75rem;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><i data-lucide="file-spreadsheet" style="width:11px;height:11px;"></i> GForm: ' + (isGformOn ? 'Aktif' : 'Nonaktif') + '</span>';
+        }
+        linkHtml += '</div>';
 
         var jumlahSoal = countMap[a.id] || 0;
         var canManage = isAdminKurikulum || (currentUser && a.created_by === currentUser.id);
@@ -6104,6 +6108,9 @@ function _renderTerbitAsesmenRows(list, countMap, isSelesaiTab) {
             var gformBtn = '';
             if (a.google_form_url) {
                 gformBtn = '<button class="btn-icon" style="background:rgba(5,150,105,.12);color:#059669;" onclick="showExistingGoogleFormLink(\'' + a.id + '\')" title="Salin Link Google Form / WA"><i data-lucide="link" style="width:14px;height:14px"></i></button>';
+                if (isAdminKurikulum) {
+                    gformBtn += '<button class="btn-icon" style="background:' + (isGformOn ? 'rgba(5,150,105,.18);color:#047857' : 'rgba(100,116,139,.14);color:#475569') + ';" onclick="toggleGformUjianStatus(\'' + a.id + '\',' + (!isGformOn) + ')" title="' + (isGformOn ? 'Nonaktifkan Google Form di Soal Ujian' : 'Aktifkan Google Form di Soal Ujian') + '"><i data-lucide="' + (isGformOn ? 'toggle-right' : 'toggle-left') + '" style="width:14px;height:14px"></i></button>';
+                }
             } else {
                 gformBtn = '<button class="btn-icon" style="background:rgba(234,88,12,.12);color:#ea580c;" onclick="generateGoogleFormFromAsesmen(\'' + a.id + '\')" title="Buat Google Form Cadangan"><i data-lucide="file-plus-2" style="width:14px;height:14px"></i></button>';
             }
@@ -6505,6 +6512,197 @@ async function loadCadanganGoogleFormList() {
     }
 }
 
+function _buildGasAsesmenPayload(actionName, asm, soalList, extraFields) {
+    var bobotPG = (asm && asm.bobot_pg !== null && asm.bobot_pg !== undefined && !isNaN(Number(asm.bobot_pg)))
+        ? parseFloat(asm.bobot_pg) : 2;
+    var bobotEssay = (asm && asm.bobot_essay !== null && asm.bobot_essay !== undefined && !isNaN(Number(asm.bobot_essay)))
+        ? parseFloat(asm.bobot_essay) : 0;
+
+    var soalPayload = (soalList || []).map(function (s, idx) {
+        var tipe = (s.tipe_soal || 'pg').toLowerCase();
+        return {
+            nomor: s.nomor_soal || (idx + 1),
+            tipe_soal: tipe,
+            naskah_soal: s.naskah_soal || '',
+            opsi_a: s.opsi_a || '',
+            opsi_b: s.opsi_b || '',
+            opsi_c: s.opsi_c || '',
+            opsi_d: s.opsi_d || '',
+            opsi_e: s.opsi_e || '',
+            kunci_jawaban: s.kunci_jawaban || '',
+            gambar_url: s.gambar_url || '',
+            bobot: tipe === 'pg' ? bobotPG : bobotEssay
+        };
+    });
+
+    return Object.assign({
+        action: actionName,
+        judul: (asm && asm.judul) || 'Ujian',
+        mapel: (asm && asm.mata_pelajaran) || '',
+        kelas: (asm && asm.kelas) || '',
+        tipe_ujian: (asm && asm.tipe_ujian) || '',
+        tahun_pelajaran: (asm && asm.tahun_pelajaran) || '',
+        semester: (asm && asm.semester) || '',
+        durasi: (asm && asm.waktu_menit) || 0,
+        bobot_pg: bobotPG,
+        bobot_essay: bobotEssay,
+        soal: soalPayload
+    }, extraFields || {});
+}
+
+function _findHeaderAndDataRowsFromCsv(rows) {
+    if (!rows || rows.length === 0) return { headerIdx: -1, headers: [], dataRows: [] };
+    var scanLimit = Math.min(15, rows.length);
+    var headerIdx = -1;
+
+    for (var r = 0; r < scanLimit; r++) {
+        var cells = (rows[r] || []).map(function (c) { return (c || '').trim().toLowerCase(); });
+        var hasNama = cells.some(function (c) { return c === 'nama' || c === 'nama lengkap'; });
+        var hasTimestamp = cells.some(function (c) { return c === 'timestamp' || c === 'cap waktu' || c === 'waktu'; });
+        var hasNilaiAkhir = cells.some(function (c) { return c === 'nilai akhir keseluruhan' || c === 'nilai akhir'; });
+        if ((hasNama && hasTimestamp) || hasNilaiAkhir || (hasNama && cells.length >= 4)) {
+            headerIdx = r;
+            break;
+        }
+    }
+
+    if (headerIdx === -1) headerIdx = 0;
+    var headers = (rows[headerIdx] || []).map(function (h) { return (h || '').trim().toLowerCase(); });
+    var dataRows = [];
+    for (var i = 0; i < rows.length; i++) {
+        if (i === headerIdx) continue;
+        var row = rows[i];
+        if (!row || row.every(function (cell) { return !(cell || '').trim(); })) continue;
+        var firstCell = (row[0] || '').trim().toLowerCase();
+        if (firstCell === 'timestamp' || firstCell === 'cap waktu') continue;
+        dataRows.push(row);
+    }
+
+    return { headerIdx: headerIdx, headers: headers, dataRows: dataRows };
+}
+
+function _gradeEssayPartialOrOr(rawJawaban, rawKunci, bobotEssay) {
+    var jawabanSiswa = String(rawJawaban || '').trim().toLowerCase();
+    var kunciLow = String(rawKunci || '').trim().toLowerCase();
+    if (!kunciLow || kunciLow === '-' || !jawabanSiswa || !bobotEssay || bobotEssay <= 0) return 0;
+
+    var isOrLogic = false;
+    var keywordString = kunciLow;
+    if (keywordString.indexOf('(metode: salah satu benar)') !== -1) {
+        isOrLogic = true;
+        keywordString = keywordString.replace(/\(metode:\s*salah satu benar\)/gi, '').trim();
+    }
+    if (keywordString.indexOf('[or]') === 0) {
+        isOrLogic = true;
+        keywordString = keywordString.substring(4).trim();
+    } else if (keywordString.indexOf('|') !== -1) {
+        isOrLogic = true;
+    }
+
+    var keywords = keywordString.split(/[;|,]/).map(function (k) { return k.trim(); }).filter(Boolean);
+    if (keywords.length === 0) return 0;
+
+    if (isOrLogic) {
+        var found = keywords.some(function (kw) { return jawabanSiswa.indexOf(kw) !== -1; });
+        return found ? bobotEssay : 0;
+    }
+
+    var matchCount = 0;
+    keywords.forEach(function (kw) {
+        if (jawabanSiswa.indexOf(kw) !== -1) matchCount++;
+    });
+    return (matchCount / keywords.length) * bobotEssay;
+}
+
+function _gradeResponseRowsLocally(parsedCsv, asm, soalList) {
+    var headers = parsedCsv.headers || [];
+    var dataRows = parsedCsv.dataRows || [];
+    var bobotPG = (asm && asm.bobot_pg !== null && asm.bobot_pg !== undefined && !isNaN(Number(asm.bobot_pg)))
+        ? parseFloat(asm.bobot_pg) : 2;
+    var bobotEssay = (asm && asm.bobot_essay !== null && asm.bobot_essay !== undefined && !isNaN(Number(asm.bobot_essay)))
+        ? parseFloat(asm.bobot_essay) : 0;
+
+    var idxNama = -1;
+    for (var hi = 0; hi < headers.length; hi++) {
+        if (headers[hi] === 'nama lengkap' || headers[hi] === 'nama') { idxNama = hi; break; }
+    }
+    if (idxNama === -1) {
+        for (var hi2 = 0; hi2 < headers.length; hi2++) {
+            if (headers[hi2].indexOf('nama') !== -1) { idxNama = hi2; break; }
+        }
+    }
+
+    var soalColMap = {};
+    var questionCols = [];
+    for (var c = 0; c < headers.length; c++) {
+        var h = headers[c];
+        if (!h) continue;
+        if (h === 'nama' || h === 'nama lengkap' || h.indexOf('nama') !== -1 ||
+            h === 'kelas' || h.indexOf('kelas') !== -1 ||
+            h === 'skor' || h === 'score' || h.indexOf('skor') !== -1 ||
+            h.indexOf('timestamp') !== -1 || h.indexOf('waktu') !== -1 || h.indexOf('email') !== -1) {
+            continue;
+        }
+        questionCols.push(c);
+        var m = h.match(/soal\s*(\d+)/i);
+        if (m) soalColMap[parseInt(m[1], 10)] = c;
+    }
+
+    for (var q = 0; q < questionCols.length; q++) {
+        var qNo = q + 1;
+        if (soalColMap[qNo] === undefined) soalColMap[qNo] = questionCols[q];
+    }
+
+    var pgSoal = (soalList || []).filter(function (s) { return (s.tipe_soal || 'pg').toLowerCase() === 'pg'; });
+    var essaySoal = (soalList || []).filter(function (s) { return (s.tipe_soal || '').toLowerCase() === 'essay'; });
+    var totalMaxBobot = (pgSoal.length * bobotPG) + (essaySoal.length * bobotEssay);
+
+    var scoredRows = [];
+    for (var r = 0; r < dataRows.length; r++) {
+        var rowData = dataRows[r];
+        var rawNama = idxNama !== -1 ? (rowData[idxNama] || '').trim() : '';
+        if (!rawNama) continue;
+
+        var pgBenar = 0;
+        for (var p = 0; p < pgSoal.length; p++) {
+            var ps = pgSoal[p];
+            var pCol = soalColMap[ps.nomor_soal];
+            if (pCol === undefined && questionCols[p] !== undefined) pCol = questionCols[p];
+            var jwbPg = pCol !== undefined ? String(rowData[pCol] || '').trim().toUpperCase() : '';
+            var kPg = String(ps.kunci_jawaban || '').trim().toUpperCase();
+            if (jwbPg && kPg && jwbPg.charAt(0) === kPg.charAt(0)) pgBenar++;
+        }
+
+        var skorPG = pgBenar * bobotPG;
+        var skorEssay = 0;
+        for (var e = 0; e < essaySoal.length; e++) {
+            var es = essaySoal[e];
+            var eCol = soalColMap[es.nomor_soal];
+            var jwbEs = eCol !== undefined ? String(rowData[eCol] || '').trim() : '';
+            skorEssay += _gradeEssayPartialOrOr(jwbEs, es.kunci_jawaban, bobotEssay);
+        }
+
+        var finalScore = 0;
+        if (totalMaxBobot > 0) {
+            finalScore = (totalMaxBobot === 100)
+                ? (skorPG + skorEssay)
+                : (((skorPG + skorEssay) / totalMaxBobot) * 100);
+        } else if (pgSoal.length > 0) {
+            finalScore = (pgBenar / pgSoal.length) * 100;
+        }
+
+        scoredRows.push({
+            nama_sheet: rawNama,
+            nilai: Math.round(finalScore)
+        });
+    }
+
+    return {
+        idxNama: idxNama,
+        scoredRows: scoredRows
+    };
+}
+
 // --- Fungsi Pemicu Koreksi Otomatis Spreadsheet ke Server Google Apps Script ---
 async function koreksiGformSheet(asesmenId) {
     if (!asesmenId || !supabaseClient) return;
@@ -6539,14 +6737,21 @@ async function koreksiGformSheet(asesmenId) {
             throw new Error('URL Google Apps Script belum dikonfigurasi di master settings.');
         }
 
+        const { data: soalList } = await supabaseClient
+            .from('asesmen_soal')
+            .select('*')
+            .eq('asesmen_id', asesmenId)
+            .order('nomor_soal', { ascending: true });
+
+        var regradePayload = _buildGasAsesmenPayload('regrade', asm, soalList || [], {
+            sheet_id: fileId,
+            asesmen_id: asesmenId
+        });
+
         var res = await fetch(gasUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-                action: 'regrade',
-                sheet_id: fileId,
-                asesmen_id: asesmenId
-            })
+            body: JSON.stringify(regradePayload)
         });
 
         var resText = await res.text();
@@ -6558,7 +6763,7 @@ async function koreksiGformSheet(asesmenId) {
         if (json.status === 'success' || (res.ok && resText.indexOf('success') !== -1)) {
             var modalHtml = '<div style="text-align:left;line-height:1.6;">' +
                 '<p style="color:#059669;font-weight:700;margin-bottom:8px;font-size:0.95rem;">✅ Berhasil! Jawaban siswa telah dikoreksi.</p>' +
-                '<p style="font-size:0.88rem;color:#475569;margin-bottom:1rem;">Sheet <b>Hasil Koreksi</b> pada Spreadsheet telah berhasil dihitung dengan rincian status Benar, Salah, dan Nilai Akhir per siswa.</p>' +
+                '<p style="font-size:0.88rem;color:#475569;margin-bottom:1rem;">Sheet <b>Hasil Koreksi</b> pada Spreadsheet telah berhasil dihitung dengan rincian PG, poin Essay parsial/penuh, dan Nilai Akhir per siswa.</p>' +
                 '<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">' +
                 '<a href="' + escAttr(sheetUrl) + '" target="_blank" class="btn btn-outline" style="min-height:44px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;"><i data-lucide="external-link" style="width:16px;height:16px;"></i> Buka Spreadsheet</a>' +
                 '<button class="btn btn-primary" onclick="closeNotifModal(); tarikNilaiGformKePenilaian(\'' + asesmenId + '\');" style="min-height:44px;background:#2563eb;"><i data-lucide="download-cloud" style="width:16px;height:16px;"></i> Langsung Tarik ke Rapor</button>' +
@@ -6587,6 +6792,13 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
             .single();
         if (errAsm) throw errAsm;
 
+        const { data: soalData } = await supabaseClient
+            .from('asesmen_soal')
+            .select('*')
+            .eq('asesmen_id', asesmenId)
+            .order('nomor_soal', { ascending: true });
+        var soalList = soalData || [];
+
         var sheetUrl = asm.google_sheet_url;
         if (!sheetUrl) {
             sheetUrl = prompt('Asesmen ini belum memiliki URL Spreadsheet tercatat. Silakan masukkan Link Google Sheets hasil ujian:');
@@ -6605,11 +6817,11 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
         var fileId = fileIdMatch[1];
 
         var cacheBuster = '&_cb=' + Date.now();
-        var csvText = '';
-        var fetchSuccess = false;
+        var hasilKoreksiRows = null;
+        var respRawRows = null;
         var sheetSourceUsed = '';
 
-        // 1. Coba baca dari sheet "Hasil Koreksi" terlebih dahulu
+        // 1. Coba baca dari sheet "Hasil Koreksi" dan "Jawaban Formulir 1" (gid=0)
         try {
             var res1 = await fetch('https://docs.google.com/spreadsheets/d/' + fileId + '/gviz/tq?tqx=out:csv&sheet=' + encodeURIComponent('Hasil Koreksi') + cacheBuster);
             if (res1.ok) {
@@ -6617,16 +6829,15 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
                 if (t1 && t1.indexOf('<!DOCTYPE') === -1 && t1.trim().length > 10) {
                     var testRows1 = parseCSV(t1);
                     if (testRows1.length > 1) {
-                        csvText = t1;
-                        fetchSuccess = true;
+                        hasilKoreksiRows = testRows1;
                         sheetSourceUsed = 'Hasil Koreksi';
                     }
                 }
             }
         } catch (e1) { }
 
-        // 2. Jika sheet Hasil Koreksi kosong atau belum terisi, otomatis baca dari sheet respon default (Jawaban Formulir 1 / gid=0)
-        if (!fetchSuccess) {
+        var fetchRawResponses = async function () {
+            if (respRawRows) return respRawRows;
             try {
                 var res2 = await fetch('https://docs.google.com/spreadsheets/d/' + fileId + '/export?format=csv&gid=0' + cacheBuster);
                 if (res2.ok) {
@@ -6634,131 +6845,21 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
                     if (t2 && t2.indexOf('<!DOCTYPE') === -1 && t2.trim().length > 10) {
                         var testRows2 = parseCSV(t2);
                         if (testRows2.length > 1) {
-                            csvText = t2;
-                            fetchSuccess = true;
-                            sheetSourceUsed = 'Jawaban Formulir 1';
+                            respRawRows = testRows2;
                         }
                     }
                 }
             } catch (e2) { }
+            return respRawRows;
+        };
+
+        if (!hasilKoreksiRows) {
+            await fetchRawResponses();
+            if (respRawRows) sheetSourceUsed = 'Jawaban Formulir 1';
         }
 
-        // Coba pemicu regrade ke GAS secara asynchronous agar sheet Hasil Koreksi terisi di Google Drive
-        try {
-            var gasUrl = await _getGasUrl();
-            if (gasUrl) {
-                fetch(gasUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify({ action: 'regrade', sheet_id: fileId, asesmen_id: asesmenId })
-                }).catch(function() {});
-            }
-        } catch(errGas) { }
-
-        if (!fetchSuccess || !csvText.trim()) {
+        if (!hasilKoreksiRows && !respRawRows) {
             throw new Error('Spreadsheet masih kosong atau belum dapat diakses. Pastikan minimal 1 siswa sudah mengirim jawaban ujian dan Spreadsheet diset akses "Siapa saja yang memiliki link: Pelihat" (Viewer).');
-        }
-
-        var rows = parseCSV(csvText);
-        if (rows.length <= 1) {
-            throw new Error('Belum ada data tanggapan siswa di Spreadsheet.');
-        }
-
-        var headers = rows[0].map(function(h) { return (h || '').trim().toLowerCase(); });
-        var idxNama = -1;
-        for (var hi = 0; hi < headers.length; hi++) {
-            var hv = headers[hi];
-            if (hv === 'nama lengkap' || hv === 'nama') { idxNama = hi; break; }
-        }
-        if (idxNama === -1) {
-            for (var hi2 = 0; hi2 < headers.length; hi2++) {
-                if (headers[hi2].indexOf('nama') !== -1) { idxNama = hi2; break; }
-            }
-        }
-
-        // Deteksi kolom nilai/skor dengan prioritas: NILAI AKHIR > TOTAL POIN PG > Score/Skor bawaan Google Forms
-        var idxNilaiAkhir = -1;
-        var idxTotalPoinPG = -1;
-        var idxSkorGF = -1;
-        var idxBenarPG = -1;
-        for (var hj = 0; hj < headers.length; hj++) {
-            var col = headers[hj];
-            if (col === 'nilai akhir keseluruhan' || col === 'nilai akhir') {
-                idxNilaiAkhir = hj;
-            } else if (col === 'total poin pg') {
-                idxTotalPoinPG = hj;
-            } else if (col === 'skor' || col === 'score' || col === 'nilai') {
-                idxSkorGF = hj;
-            } else if (col === 'benar pg') {
-                idxBenarPG = hj;
-            }
-        }
-
-        // Tentukan kolom skor efektif berdasarkan prioritas
-        var scoreColIdx = -1;
-        var scoreColName = '';
-        if (idxNilaiAkhir !== -1) { scoreColIdx = idxNilaiAkhir; scoreColName = 'NILAI AKHIR KESELURUHAN'; }
-        else if (idxTotalPoinPG !== -1) { scoreColIdx = idxTotalPoinPG; scoreColName = 'TOTAL POIN PG'; }
-        else if (idxSkorGF !== -1) { scoreColIdx = idxSkorGF; scoreColName = 'Skor/Score'; }
-
-        // Fallback cerdas: Jika tidak ada kolom skor sama sekali DAN sumber = Jawaban Formulir 1,
-        // coba pemicu koreksi sinkron ke GAS lalu baca ulang dari Hasil Koreksi
-        if (scoreColIdx === -1 && sheetSourceUsed === 'Jawaban Formulir 1') {
-            showGlobalLoader('Memicu koreksi otomatis di server Google...');
-            try {
-                var gasUrlSync = await _getGasUrl();
-                if (gasUrlSync) {
-                    var regradeRes = await fetch(gasUrlSync, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                        body: JSON.stringify({ action: 'regrade', sheet_id: fileId, asesmen_id: asesmenId })
-                    });
-                    if (regradeRes.ok) {
-                        // Tunggu sebentar agar spreadsheet tersimpan
-                        await new Promise(function(resolve) { setTimeout(resolve, 3000); });
-                        // Baca ulang dari Hasil Koreksi
-                        var cbSync = '&_cb=' + Date.now();
-                        var resSync = await fetch('https://docs.google.com/spreadsheets/d/' + fileId + '/gviz/tq?tqx=out:csv&sheet=' + encodeURIComponent('Hasil Koreksi') + cbSync);
-                        if (resSync.ok) {
-                            var tSync = await resSync.text();
-                            if (tSync && tSync.indexOf('<!DOCTYPE') === -1 && tSync.trim().length > 10) {
-                                var rowsSync = parseCSV(tSync);
-                                if (rowsSync.length > 1) {
-                                    rows = rowsSync;
-                                    headers = rows[0].map(function(h) { return (h || '').trim().toLowerCase(); });
-                                    sheetSourceUsed = 'Hasil Koreksi (auto-regrade)';
-                                    // Re-detect semua indeks kolom
-                                    idxNama = -1;
-                                    for (var hk = 0; hk < headers.length; hk++) {
-                                        if (headers[hk] === 'nama lengkap' || headers[hk] === 'nama') { idxNama = hk; break; }
-                                    }
-                                    if (idxNama === -1) {
-                                        for (var hk2 = 0; hk2 < headers.length; hk2++) {
-                                            if (headers[hk2].indexOf('nama') !== -1) { idxNama = hk2; break; }
-                                        }
-                                    }
-                                    idxNilaiAkhir = -1; idxTotalPoinPG = -1; idxSkorGF = -1; idxBenarPG = -1;
-                                    for (var hm = 0; hm < headers.length; hm++) {
-                                        var colm = headers[hm];
-                                        if (colm === 'nilai akhir keseluruhan' || colm === 'nilai akhir') idxNilaiAkhir = hm;
-                                        else if (colm === 'total poin pg') idxTotalPoinPG = hm;
-                                        else if (colm === 'skor' || colm === 'score' || colm === 'nilai') idxSkorGF = hm;
-                                        else if (colm === 'benar pg') idxBenarPG = hm;
-                                    }
-                                    scoreColIdx = -1; scoreColName = '';
-                                    if (idxNilaiAkhir !== -1) { scoreColIdx = idxNilaiAkhir; scoreColName = 'NILAI AKHIR KESELURUHAN'; }
-                                    else if (idxTotalPoinPG !== -1) { scoreColIdx = idxTotalPoinPG; scoreColName = 'TOTAL POIN PG'; }
-                                    else if (idxSkorGF !== -1) { scoreColIdx = idxSkorGF; scoreColName = 'Skor/Score'; }
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch(errSync) { /* silent, lanjut dengan data yang ada */ }
-        }
-
-        if (idxNama === -1) {
-            throw new Error('Kolom "Nama" atau "Nama Lengkap" tidak ditemukan di Spreadsheet.');
         }
 
         // Ambil data siswa di kelas asesmen ini
@@ -6766,7 +6867,6 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
         const { data: masterKelasData } = await supabaseClient.from('master_kelas').select('id, nama_kelas').ilike('nama_kelas', '%' + kelasNama + '%').limit(1);
         var kelasId = masterKelasData && masterKelasData[0] ? masterKelasData[0].id : null;
 
-        // Ambil mapel ID
         var mapelNama = asm.mata_pelajaran || '';
         const { data: masterMapelData } = await supabaseClient.from('master_mapel').select('id, nama_mapel').ilike('nama_mapel', '%' + mapelNama + '%').limit(1);
         var mapelId = masterMapelData && masterMapelData[0] ? masterMapelData[0].id : null;
@@ -6777,27 +6877,116 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
             siswaList = sData || [];
         }
 
+        var extractedEntries = []; // [{ nama_sheet, nilai }]
+        var scoreColName = '';
+        var scoreColIdx = -1;
+
+        // 2. Evaluasi Hasil Koreksi (dengan deteksi header dinamis bila baris header tergeser)
+        if (hasilKoreksiRows) {
+            var parsedHK = _findHeaderAndDataRowsFromCsv(hasilKoreksiRows);
+            var hHeaders = parsedHK.headers;
+            var hData = parsedHK.dataRows;
+
+            var idxNamaHK = hHeaders.findIndex(function (h) { return h === 'nama lengkap' || h === 'nama'; });
+            if (idxNamaHK === -1) idxNamaHK = hHeaders.findIndex(function (h) { return h.indexOf('nama') !== -1; });
+
+            var idxNilaiAkhirHK = hHeaders.findIndex(function (h) { return h === 'nilai akhir keseluruhan' || h === 'nilai akhir'; });
+            var idxTotalPGHK = hHeaders.findIndex(function (h) { return h === 'total poin pg'; });
+            var idxTotalEssayHK = hHeaders.findIndex(function (h) { return h === 'total poin essay'; });
+
+            // Cek apakah kolom NILAI AKHIR KESELURUHAN benar-benar terisi angka valid (bukan kosong/tergeser)
+            var validAkhirCount = 0;
+            if (idxNilaiAkhirHK !== -1 && idxNamaHK !== -1) {
+                hData.forEach(function (row) {
+                    var raw = (row[idxNilaiAkhirHK] || '').toString().trim();
+                    if (raw !== '' && !isNaN(parseFloat(raw))) validAkhirCount++;
+                });
+            }
+
+            if (idxNamaHK !== -1 && idxNilaiAkhirHK !== -1 && validAkhirCount > 0) {
+                scoreColIdx = idxNilaiAkhirHK;
+                scoreColName = 'NILAI AKHIR KESELURUHAN';
+                hData.forEach(function (row) {
+                    var nama = (row[idxNamaHK] || '').trim();
+                    if (!nama) return;
+                    var rawVal = (row[idxNilaiAkhirHK] || '').toString().trim();
+                    var valNum = parseFloat(rawVal);
+                    if (isNaN(valNum) && idxTotalPGHK !== -1) {
+                        var pgV = parseFloat(row[idxTotalPGHK]) || 0;
+                        var esV = idxTotalEssayHK !== -1 ? (parseFloat(row[idxTotalEssayHK]) || 0) : 0;
+                        valNum = pgV + esV;
+                    }
+                    extractedEntries.push({ nama_sheet: nama, nilai: Math.round(valNum || 0) });
+                });
+            }
+        }
+
+        // 3. Jika Hasil Koreksi kosong/tergeser ATAU sumber berasal dari Jawaban Formulir 1,
+        //    lakukan koreksi lokal langsung dari Jawaban Formulir 1 memakai kunci & bobot PG/Essay!
+        if (extractedEntries.length === 0) {
+            await fetchRawResponses();
+            if (respRawRows) {
+                var parsedResp = _findHeaderAndDataRowsFromCsv(respRawRows);
+                if (soalList.length > 0) {
+                    var localRes = _gradeResponseRowsLocally(parsedResp, asm, soalList);
+                    if (localRes.idxNama !== -1 && localRes.scoredRows.length > 0) {
+                        extractedEntries = localRes.scoredRows;
+                        sheetSourceUsed = (hasilKoreksiRows ? 'Hasil Koreksi (perbaikan lokal) + ' : '') + 'Jawaban Formulir 1';
+                        scoreColName = 'Koreksi Otomatis PG & Essay (Bobot Terkalibrasi)';
+                        scoreColIdx = 0;
+                    }
+                }
+
+                // Fallback terakhir jika naskah soal kosong: baca kolom Skor bawaan Google Form
+                if (extractedEntries.length === 0) {
+                    var rHeaders = parsedResp.headers;
+                    var idxNamaR = rHeaders.findIndex(function (h) { return h === 'nama lengkap' || h === 'nama'; });
+                    if (idxNamaR === -1) idxNamaR = rHeaders.findIndex(function (h) { return h.indexOf('nama') !== -1; });
+                    var idxSkorR = rHeaders.findIndex(function (h) { return h === 'skor' || h === 'score' || h === 'nilai'; });
+                    if (idxNamaR !== -1) {
+                        scoreColIdx = idxSkorR;
+                        scoreColName = idxSkorR !== -1 ? 'Skor/Score Google Form' : '(tidak ditemukan)';
+                        parsedResp.dataRows.forEach(function (row) {
+                            var nama = (row[idxNamaR] || '').trim();
+                            if (!nama) return;
+                            var rawNilai = idxSkorR !== -1 ? (row[idxSkorR] || '').toString().trim() : '';
+                            var cleanNilai = 0;
+                            if (rawNilai.indexOf('/') !== -1) {
+                                var parts = rawNilai.split('/');
+                                var got = parseFloat(parts[0].trim()) || 0;
+                                var maxP = parseFloat(parts[1].trim()) || 0;
+                                cleanNilai = maxP > 0 ? (got / maxP) * 100 : got;
+                            } else {
+                                cleanNilai = parseFloat(rawNilai) || 0;
+                            }
+                            extractedEntries.push({ nama_sheet: nama, nilai: Math.round(cleanNilai) });
+                        });
+                    }
+                }
+            }
+        }
+
+        // Perbarui sheet Hasil Koreksi di Google Drive di latar belakang dengan payload soal & bobot lengkap
+        try {
+            var gasUrlBg = await _getGasUrl();
+            if (gasUrlBg) {
+                fetch(gasUrlBg, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(_buildGasAsesmenPayload('regrade', asm, soalList, {
+                        sheet_id: fileId,
+                        asesmen_id: asesmenId
+                    }))
+                }).catch(function() {});
+            }
+        } catch (errGas) { }
+
         var hasilRows = [];
         var _dedupMap = {};
-        for (var r = 1; r < rows.length; r++) {
-            var rowData = rows[r];
-            var rawNama = (rowData[idxNama] || '').trim();
-            if (!rawNama) continue;
-
-            var rawNilai = scoreColIdx !== -1 ? (rowData[scoreColIdx] || '') : '';
-            var cleanNilai = 0;
-            if (typeof rawNilai === 'string' && rawNilai.indexOf('/') !== -1) {
-                cleanNilai = parseFloat(rawNilai.split('/')[0].trim()) || 0;
-            } else {
-                cleanNilai = parseFloat(rawNilai) || 0;
-            }
-
-            // Jika nilai masih 0 DAN ada kolom benar PG, hitung manual: benar * bobot
-            if (cleanNilai === 0 && idxBenarPG !== -1) {
-                var benarVal = parseFloat(rowData[idxBenarPG]) || 0;
-                var bobotPGHitung = parseInt(asm.bobot_pg) || 2;
-                cleanNilai = benarVal * bobotPGHitung;
-            }
+        for (var r = 0; r < extractedEntries.length; r++) {
+            var entry = extractedEntries[r];
+            var rawNama = entry.nama_sheet;
+            var cleanNilai = entry.nilai;
 
             var matchedSiswa = siswaList.find(function(s) {
                 var sNama = (s.nama_lengkap || '').toLowerCase().trim();
@@ -6832,11 +7021,9 @@ async function tarikNilaiGformKePenilaian(asesmenId) {
         // Peringatan jika semua skor 0
         var allZero = hasilRows.every(function(r) { return r.nilai === 0; });
         if (allZero && hasilRows.length > 0) {
-            showToast('⚠️ Semua nilai terbaca 0. Pastikan Anda sudah klik "⚡ Koreksi Sheet" terlebih dahulu agar Spreadsheet terisi nilai, lalu coba kembali.', 'warning');
+            showToast('⚠️ Semua nilai terbaca 0. Pastikan siswa sudah mengisi jawaban atau klik "⚡ Koreksi Sheet" lalu coba kembali.', 'warning');
         }
 
-        // Tampilkan Modal Pratinjau dan Konfirmasi Pengiriman ke Input Penilaian
-        // Sertakan info sumber data
         window._tarikGformDebug = { sheetSource: sheetSourceUsed, scoreCol: scoreColName || '(tidak ditemukan)', scoreColIdx: scoreColIdx };
         showTarikNilaiGformModal(asm, hasilRows, kelasId, mapelId);
 
@@ -6857,6 +7044,7 @@ function showTarikNilaiGformModal(asm, hasilRows, kelasId, mapelId) {
 
     var matchedCount = hasilRows.filter(function(r) { return r.matched; }).length;
     var defaultTipe = (asm.tipe_ujian || 'STS').toUpperCase();
+    var defaultSem = (asm.semester || 'Ganjil');
 
     var trRows = hasilRows.map(function(r, idx) {
         var matchBadge = r.matched
@@ -6899,8 +7087,8 @@ function showTarikNilaiGformModal(asm, hasilRows, kelasId, mapelId) {
         '<div>' +
         '<label style="display:block;font-size:0.78rem;font-weight:700;color:#475569;margin-bottom:4px;">Semester:</label>' +
         '<select id="tarikGformSemesterSelect" class="form-input" style="width:100%;padding:6px 10px;font-size:0.85rem;border-radius:8px;">' +
-        '<option value="1">Semester 1 (Ganjil)</option>' +
-        '<option value="2">Semester 2 (Genap)</option>' +
+        '<option value="Ganjil"' + (defaultSem === 'Ganjil' ? ' selected' : '') + '>Semester Ganjil</option>' +
+        '<option value="Genap"' + (defaultSem === 'Genap' ? ' selected' : '') + '>Semester Genap</option>' +
         '</select>' +
         '</div>' +
         '</div>' +
@@ -7393,6 +7581,52 @@ async function saveUjianSettings() {
     }
 }
 
+// --- Toggle aktivasi Link Google Form dari tab Soal Siap Uji (khusus Admin / Kurikulum) ---
+async function toggleGformUjianStatus(asesmenId, nextAktif) {
+    if (!asesmenId || !supabaseClient) return;
+    if (currentRole !== 'admin' && currentRole !== 'kurikulum') {
+        if (typeof showToast === 'function') {
+            showToast('Hanya Admin atau Kurikulum yang dapat mengaktifkan/menonaktifkan link Google Form.', 'error');
+        }
+        return;
+    }
+    if (typeof showGlobalLoader === 'function') {
+        showGlobalLoader((nextAktif ? 'Mengaktifkan' : 'Menonaktifkan') + ' link Google Form...');
+    }
+    try {
+        var rpcRes = await supabaseClient.rpc('update_gform_status', {
+            target_asesmen_id: asesmenId,
+            is_aktif: Boolean(nextAktif)
+        });
+
+        if (rpcRes && rpcRes.error) {
+            var updRes = await supabaseClient
+                .from('asesmen')
+                .update({ gform_aktif: Boolean(nextAktif), updated_at: new Date().toISOString() })
+                .eq('id', asesmenId);
+            if (updRes.error) throw updRes.error;
+        }
+
+        showToast(nextAktif ? '✅ Link Google Form berhasil diaktifkan untuk siswa!' : '🔒 Link Google Form berhasil dinonaktifkan.', 'success');
+
+        if (typeof loadSoalUjian === 'function') loadSoalUjian();
+        if (typeof loadAsesmenList === 'function') loadAsesmenList();
+        var secSelesai = document.getElementById('sectionSoalUjianSelesai');
+        if (secSelesai && secSelesai.style.display !== 'none' && typeof loadAsesmenSelesaiList === 'function') {
+            loadAsesmenSelesaiList();
+        }
+    } catch (e) {
+        var errMsg = (e && e.message) ? e.message : String(e);
+        if (errMsg.indexOf('gform_aktif') !== -1 || errMsg.indexOf('update_gform_status') !== -1) {
+            showToast('Kolom gform_aktif belum ada di database. Jalankan file SQL add_gform_aktif.sql di Supabase SQL Editor.', 'error');
+        } else {
+            showToast('Gagal mengubah status Google Form: ' + errMsg, 'error');
+        }
+    } finally {
+        if (typeof hideGlobalLoader === 'function') hideGlobalLoader();
+    }
+}
+
 // --- Load data untuk menu Soal Ujian ---
 async function loadSoalUjian() {
     var cardContainer = document.getElementById('ujianAktifCardContainer');
@@ -7413,16 +7647,29 @@ async function loadSoalUjian() {
 
     try {
         // Ambil asesmen yang sudah dikirim ke ujian (HANYA status terbit / siap uji, ujian_sent_at IS NOT NULL dan belum diarsipkan)
-        const { data, error } = await supabaseClient
+        var baseCols = 'id, judul, mata_pelajaran, kelas, tipe_ujian, status, waktu_menit, tanggal_pelaksanaan, bobot_pg, bobot_essay, google_form_url, is_cbt_native, waktu_selesai_ujian, ujian_sent_at, archived_at, deleted_at, ujian_aktif';
+        var queryRes = await supabaseClient
             .from('asesmen')
-            .select('id, judul, mata_pelajaran, kelas, tipe_ujian, status, waktu_menit, tanggal_pelaksanaan, bobot_pg, bobot_essay, google_form_url, is_cbt_native, waktu_selesai_ujian, ujian_sent_at, archived_at, deleted_at, ujian_aktif')
+            .select(baseCols + ', gform_aktif')
             .eq('status', 'terbit')
             .not('ujian_sent_at', 'is', null)
             .is('deleted_at', null)
             .is('archived_at', null)
             .order('ujian_sent_at', { ascending: false });
 
-        if (error) throw error;
+        if (queryRes.error && String(queryRes.error.message || '').indexOf('gform_aktif') !== -1) {
+            queryRes = await supabaseClient
+                .from('asesmen')
+                .select(baseCols)
+                .eq('status', 'terbit')
+                .not('ujian_sent_at', 'is', null)
+                .is('deleted_at', null)
+                .is('archived_at', null)
+                .order('ujian_sent_at', { ascending: false });
+        }
+
+        if (queryRes.error) throw queryRes.error;
+        var data = queryRes.data;
         var list = (data || []).filter(function (a) { return !a.archived_at; });
 
         // Jika user adalah siswa, ambil profil kelasnya untuk validasi kesesuaian soal
@@ -7462,9 +7709,11 @@ async function loadSoalUjian() {
             }
         }
 
-        // Tentukan status aktif
+        // Tentukan status aktif CBT & GForm secara terpisah
         var nowTime = new Date();
         list.forEach(function (a) {
+            a._gform_aktif = Boolean(a.google_form_url && a.gform_aktif === true);
+
             // CBT: status bergantung pada sesi CBT dan batas waktu ujian
             var sesi = sesiMap[a.id];
             var selesai = a.waktu_selesai_ujian ? new Date(a.waktu_selesai_ujian) : null;
@@ -7499,8 +7748,13 @@ async function loadSoalUjian() {
             });
         }
 
-        var aktifList = filteredList.filter(function (a) { return a._ujian_status === 'aktif' || a._ujian_status === 'pending'; });
-        var nonaktifList = filteredList.filter(function (a) { return a._ujian_status === 'kadaluarsa'; });
+        // Tetap tampilkan di Ujian Aktif bila CBT aktif/pending ATAU link GForm diaktifkan
+        var aktifList = filteredList.filter(function (a) {
+            return a._ujian_status === 'aktif' || a._ujian_status === 'pending' || a._gform_aktif;
+        });
+        var nonaktifList = filteredList.filter(function (a) {
+            return a._ujian_status === 'kadaluarsa' && !a._gform_aktif;
+        });
 
         // Ambil status pengerjaan siswa untuk setiap asesmen (khusus role siswa)
         var studentAnswersMap = {};
@@ -7527,7 +7781,6 @@ async function loadSoalUjian() {
         }
 
         // ===== Render Kartu Ujian Aktif (Modern Card Layout) =====
-        var renderTarget = cardContainer || tbodyAktif;
         if (aktifList.length === 0) {
             var emptyAktifMsg = currentRole === 'siswa'
                 ? 'Belum ada soal ujian yang aktif untuk kelas Anda (' + (sKelas || 'Tingkat Anda') + '). Hubungi guru atau proktor ujian.'
@@ -7545,6 +7798,8 @@ async function loadSoalUjian() {
             cardContainer.innerHTML = aktifList.map(function (a, i) {
                 var tgl = a.tanggal_pelaksanaan ? new Date(a.tanggal_pelaksanaan).toLocaleDateString('id-ID', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }) : '-';
                 var isPending = a._ujian_status === 'pending';
+                var isExpiredCbt = a._ujian_status === 'kadaluarsa';
+                var isGformOn = a._gform_aktif === true;
                 var isSusulan = a.judul && a.judul.indexOf('(Susulan') !== -1;
 
                 var isAllowed = true;
@@ -7569,42 +7824,62 @@ async function loadSoalUjian() {
                 else if (isSelesaiNormal) accentClass = 'done';
                 else if (isSusulan) accentClass = 'susulan';
 
-                // Status Badge
+                // Status Badge CBT & GForm (masing-masing)
                 var statusBadge;
-                if (isPending) {
-                    statusBadge = '<span style="background:rgba(148,163,184,.12);color:#94a3b8;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;">Menunggu Aktivasi</span>';
+                if (isExpiredCbt) {
+                    statusBadge = '<span style="background:rgba(100,116,139,.12);color:#64748b;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;">CBT Ditutup</span>';
+                } else if (isPending) {
+                    statusBadge = '<span style="background:rgba(148,163,184,.12);color:#94a3b8;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;">CBT Menunggu</span>';
                 } else if (!isAllowed) {
                     statusBadge = '<span style="background:#fef2f2;color:#dc2626;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;">Bukan Kelas Anda</span>';
                 } else if (isCheatLocked) {
                     statusBadge = '<span style="background:#fee2e2;color:#dc2626;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;"><i data-lucide="shield-alert" style="width:11px;height:11px;"></i> Terkunci</span>';
                 } else if (isSelesaiNormal) {
-                    statusBadge = '<span style="background:rgba(5,150,105,.1);color:#059669;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;"><i data-lucide="check-circle" style="width:11px;height:11px;"></i> Selesai</span>';
+                    statusBadge = '<span style="background:rgba(5,150,105,.1);color:#059669;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;"><i data-lucide="check-circle" style="width:11px;height:11px;"></i> CBT Selesai</span>';
                 } else if (isMengerjakan) {
                     statusBadge = '<span style="background:#fef3c7;color:#b45309;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;"><i data-lucide="loader" style="width:11px;height:11px;"></i> Sedang Dikerjakan</span>';
                 } else {
-                    statusBadge = '<span style="background:rgba(5,150,105,.1);color:#059669;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;"><i data-lucide="radio" style="width:11px;height:11px;"></i> Aktif</span>';
+                    statusBadge = '<span style="background:rgba(5,150,105,.1);color:#059669;font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;"><i data-lucide="radio" style="width:11px;height:11px;"></i> CBT Aktif</span>';
                 }
+
+                if (isGformOn) {
+                    statusBadge += ' <span style="background:rgba(5,150,105,.12);color:#047857;font-size:.73rem;font-weight:700;padding:3px 9px;border-radius:6px;display:inline-flex;align-items:center;gap:3px;"><i data-lucide="file-spreadsheet" style="width:11px;height:11px;"></i> GForm Aktif</span>';
+                } else if (a.google_form_url && currentRole !== 'siswa') {
+                    statusBadge += ' <span style="background:rgba(148,163,184,.14);color:#64748b;font-size:.73rem;font-weight:700;padding:3px 9px;border-radius:6px;">GForm Nonaktif</span>';
+                }
+
                 if (isSusulan) {
                     statusBadge += ' <span style="background:#fef3c7;color:#92400e;font-size:.7rem;font-weight:700;padding:2px 8px;border-radius:5px;">Susulan</span>';
                 }
 
-                // Susulan badge for mapel
                 var mapelBadge = '<span class="ujian-card-mapel"><i data-lucide="book-open" style="width:12px;height:12px;"></i> ' + escHtml(a.mata_pelajaran || '-') + '</span>';
 
-                // CTA Button
+                // CTA Button CBT
                 var ctaBtn;
-                if (isPending) {
-                    ctaBtn = '<button disabled class="ujian-card-btn" style="background:#f1f5f9;color:#94a3b8;border:1px solid #cbd5e1;cursor:not-allowed;box-shadow:none !important;"><i data-lucide="clock" style="width:16px;height:16px;"></i> Belum Diaktifkan</button>';
+                if (isExpiredCbt) {
+                    ctaBtn = '<button disabled class="ujian-card-btn" style="background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;cursor:not-allowed;box-shadow:none !important;"><i data-lucide="lock" style="width:16px;height:16px;"></i> CBT Ditutup / Selesai</button>';
+                } else if (isPending) {
+                    ctaBtn = '<button disabled class="ujian-card-btn" style="background:#f1f5f9;color:#94a3b8;border:1px solid #cbd5e1;cursor:not-allowed;box-shadow:none !important;"><i data-lucide="clock" style="width:16px;height:16px;"></i> CBT Belum Diaktifkan</button>';
                 } else if (!isAllowed) {
                     ctaBtn = '<button disabled class="ujian-card-btn" style="background:#f1f5f9;color:#94a3b8;border:1px solid #cbd5e1;cursor:not-allowed;box-shadow:none !important;" title="Ujian ini untuk kelas ' + escHtml(a.kelas || '-') + '"><i data-lucide="lock" style="width:16px;height:16px;"></i> Bukan Kelas Anda</button>';
                 } else if (isCheatLocked) {
                     ctaBtn = '<button onclick="mulaiUjianCbtSiswa(\'' + a.id + '\')" class="ujian-card-btn" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;box-shadow:0 4px 12px rgba(220,38,38,.15) !important;" title="Hubungi pengawas untuk membuka akses"><i data-lucide="shield-alert" style="width:16px;height:16px;"></i> Terkunci — Hubungi Pengawas</button>';
                 } else if (isSelesaiNormal) {
-                    ctaBtn = '<button onclick="mulaiUjianCbtSiswa(\'' + a.id + '\')" class="ujian-card-btn" style="background:#f1f5f9;color:#059669;border:1px solid #a7f3d0;box-shadow:0 4px 12px rgba(5,150,105,.12) !important;"><i data-lucide="check-circle" style="width:16px;height:16px;"></i> Sudah Selesai — Lihat Detail</button>';
+                    ctaBtn = '<button onclick="mulaiUjianCbtSiswa(\'' + a.id + '\')" class="ujian-card-btn" style="background:#f1f5f9;color:#059669;border:1px solid #a7f3d0;box-shadow:0 4px 12px rgba(5,150,105,.12) !important;"><i data-lucide="check-circle" style="width:16px;height:16px;"></i> CBT Selesai — Lihat Detail</button>';
                 } else if (isMengerjakan) {
-                    ctaBtn = '<button onclick="mulaiUjianCbtSiswa(\'' + a.id + '\')" class="ujian-card-btn" style="background:linear-gradient(135deg,#f59e0b,#d97706);color:white;border:none;"><i data-lucide="play" style="width:16px;height:16px;"></i> Lanjutkan Mengerjakan</button>';
+                    ctaBtn = '<button onclick="mulaiUjianCbtSiswa(\'' + a.id + '\')" class="ujian-card-btn" style="background:linear-gradient(135deg,#f59e0b,#d97706);color:white;border:none;"><i data-lucide="play" style="width:16px;height:16px;"></i> Lanjutkan CBT</button>';
                 } else {
                     ctaBtn = '<button onclick="mulaiUjianCbtSiswa(\'' + a.id + '\')" class="ujian-card-btn" style="background:linear-gradient(135deg,#3b82f6,#2563eb);color:white;border:none;"><i data-lucide="play-circle" style="width:16px;height:16px;"></i> Kerjakan CBT</button>';
+                }
+
+                // CTA Button Google Form (hanya aktif jika gform_aktif === true)
+                var gformCtaBtn = '';
+                if (isGformOn) {
+                    if (isAllowed) {
+                        gformCtaBtn = '<a href="' + escAttr(a.google_form_url) + '" target="_blank" rel="noopener noreferrer" class="ujian-card-btn" style="background:linear-gradient(135deg,#059669,#047857);color:white;border:none;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;"><i data-lucide="external-link" style="width:16px;height:16px;"></i> Kerjakan via Google Form</a>';
+                    } else {
+                        gformCtaBtn = '<button disabled class="ujian-card-btn" style="background:#f1f5f9;color:#94a3b8;border:1px solid #cbd5e1;cursor:not-allowed;box-shadow:none !important;"><i data-lucide="lock" style="width:16px;height:16px;"></i> GForm — Bukan Kelas Anda</button>';
+                    }
                 }
 
                 // Waktu tutup info
@@ -7630,7 +7905,7 @@ async function loadSoalUjian() {
                     tutupInfo +
                     '  </div>' +
                     '</div>' +
-                    ctaBtn +
+                    '<div style="display:flex;flex-direction:column;gap:8px;">' + ctaBtn + gformCtaBtn + '</div>' +
                     '</div>';
             }).join('');
             if (window.lucide) lucide.createIcons();
@@ -7639,6 +7914,8 @@ async function loadSoalUjian() {
             tbodyAktif.innerHTML = aktifList.map(function (a, i) {
                 var tgl = a.tanggal_pelaksanaan ? new Date(a.tanggal_pelaksanaan).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
                 var isPending = a._ujian_status === 'pending';
+                var isExpiredCbt = a._ujian_status === 'kadaluarsa';
+                var isGformOn = a._gform_aktif === true;
                 var isSusulan = a.judul && a.judul.indexOf('(Susulan') !== -1;
                 var isAllowed = true;
                 if (currentRole === 'siswa') {
@@ -7650,11 +7927,15 @@ async function loadSoalUjian() {
                 var isCheatLocked = sAns && ((sAns.tab_switch_count && sAns.tab_switch_count > 3) || (sAns.jawaban_json && sAns.jawaban_json._is_cheat_submitted === true));
                 var isSelesaiNormal = sAns && sAns.status === 'selesai' && !isCheatLocked;
                 var linkBtn, statusBadge;
-                if (isPending) { linkBtn = '<span style="color:#94a3b8;font-size:.82rem;">Belum diaktifkan</span>'; statusBadge = '<span class="badge" style="background:rgba(148,163,184,.12);color:#94a3b8;font-size:.75rem;">—</span>'; }
+                if (isExpiredCbt) { linkBtn = '<span style="color:#64748b;font-size:.82rem;">CBT ditutup</span>'; statusBadge = '<span class="badge" style="background:rgba(100,116,139,.12);color:#64748b;font-size:.75rem;">CBT Ditutup</span>'; }
+                else if (isPending) { linkBtn = '<span style="color:#94a3b8;font-size:.82rem;">Belum diaktifkan</span>'; statusBadge = '<span class="badge" style="background:rgba(148,163,184,.12);color:#94a3b8;font-size:.75rem;">—</span>'; }
                 else if (!isAllowed) { linkBtn = '<button class="btn btn-sm" disabled style="background:#f1f5f9;color:#94a3b8;border:1px solid #cbd5e1;font-size:.78rem;padding:.4rem .8rem;border-radius:8px;cursor:not-allowed;"><i data-lucide="lock" style="width:13px;height:13px"></i> Bukan Kelas Anda</button>'; statusBadge = '<span class="badge" style="background:#fef2f2;color:#dc2626;font-size:.75rem;font-weight:700;">Bukan Kelas Anda</span>'; }
                 else if (isCheatLocked) { linkBtn = '<button class="btn btn-sm" onclick="mulaiUjianCbtSiswa(\'' + a.id + '\')" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;font-weight:700;font-size:.78rem;padding:.4rem .8rem;border-radius:8px;cursor:pointer;"><i data-lucide="shield-alert" style="width:13px;height:13px"></i> Terkunci</button>'; statusBadge = '<span class="badge" style="background:#fee2e2;color:#dc2626;font-size:.75rem;font-weight:700;">Pelanggaran</span>'; }
                 else if (isSelesaiNormal) { linkBtn = '<button class="btn btn-sm" onclick="mulaiUjianCbtSiswa(\'' + a.id + '\')" style="background:#f1f5f9;color:#059669;border:1px solid #cbd5e1;font-weight:700;font-size:.78rem;padding:.4rem .8rem;border-radius:8px;cursor:pointer;"><i data-lucide="check-circle" style="width:13px;height:13px"></i> Sudah Selesai</button>'; statusBadge = '<span class="badge" style="background:rgba(5,150,105,.1);color:#059669;font-size:.75rem;font-weight:700;">Selesai</span>'; }
                 else { linkBtn = '<button class="btn btn-sm" onclick="mulaiUjianCbtSiswa(\'' + a.id + '\')" style="background:linear-gradient(135deg,#3b82f6,#2563eb);color:white;border:none;font-weight:700;font-size:.78rem;padding:.4rem .8rem;border-radius:8px;cursor:pointer;"><i data-lucide="radio" style="width:13px;height:13px"></i> Kerjakan CBT</button>'; statusBadge = '<span class="badge" style="background:rgba(5,150,105,.1);color:#059669;font-size:.75rem;font-weight:700;">Aktif</span>'; }
+                if (isGformOn && isAllowed) {
+                    linkBtn += ' <a href="' + escAttr(a.google_form_url) + '" target="_blank" rel="noopener noreferrer" class="btn btn-sm" style="background:#059669;color:white;border:none;font-weight:700;font-size:.78rem;padding:.4rem .8rem;border-radius:8px;text-decoration:none;"><i data-lucide="external-link" style="width:13px;height:13px"></i> Google Form</a>';
+                }
                 if (isSusulan) statusBadge += ' <span class="badge" style="background:#fef3c7;color:#92400e;font-size:.7rem;">Susulan</span>';
                 return '<tr><td style="text-align:center;">' + (i+1) + '</td><td style="font-weight:600;">' + escHtml(a.judul||'-') + '</td><td>' + escHtml(a.mata_pelajaran||'-') + '</td><td>' + escHtml(a.kelas||'-') + '</td><td>' + escHtml(a.tipe_ujian||'-') + '</td><td>' + tgl + '</td><td style="text-align:center;">' + (a.waktu_menit||'-') + '</td><td>' + linkBtn + '</td><td>' + statusBadge + '</td></tr>';
             }).join('');
@@ -7667,7 +7948,7 @@ async function loadSoalUjian() {
             tbodyNonaktif.innerHTML = nonaktifList.map(function (a, i) {
                 var tgl = a.tanggal_pelaksanaan ? new Date(a.tanggal_pelaksanaan).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
                 var isSusulan = a.judul && a.judul.indexOf('(Susulan') !== -1;
-                var isAdmin = currentRole === 'admin' || currentRole === 'kurikulum' || currentRole === 'guru';
+                var isAdmin = currentRole === 'admin' || currentRole === 'kurikulum' || currentRole === 'guru' || currentRole === 'guru_mapel';
                 var aksiHtml = '';
                 if (currentRole === 'admin') {
                     aksiHtml += '<button class="btn btn-sm" onclick="buatUjianSusulan(\'' + a.id + '\')" style="background:linear-gradient(135deg,#f59e0b,#d97706);color:white;border:none;font-size:.72rem;padding:.3rem .6rem;border-radius:6px;white-space:nowrap;margin-right:.3rem;"><i data-lucide="copy-plus" style="width:11px;height:11px"></i> Susulan</button>';
@@ -9155,38 +9436,14 @@ async function generateGoogleFormFromAsesmen(asesmenId) {
             return;
         }
 
-        // 4. Siapkan payload soal
-        var bobotPG = asm.bobot_pg || 1;
-        var bobotEssay = asm.bobot_essay || 1;
-        var soalPayload = soalList.map(function (s, idx) {
-            return {
-                nomor: s.nomor_soal || (idx + 1),
-                tipe_soal: s.tipe_soal || 'pg',
-                naskah_soal: s.naskah_soal || '',
-                opsi_a: s.opsi_a || '',
-                opsi_b: s.opsi_b || '',
-                opsi_c: s.opsi_c || '',
-                opsi_d: s.opsi_d || '',
-                opsi_e: s.opsi_e || '',
-                kunci_jawaban: s.kunci_jawaban || '',
-                gambar_url: s.gambar_url || '',
-                bobot: s.tipe_soal === 'pg' ? bobotPG : bobotEssay
-            };
-        });
+        // 4. Siapkan payload soal & bobot resmi
+        var gasPayload = _buildGasAsesmenPayload('create_form', asm, soalList);
 
         // 5. Kirim ke Google Apps Script
         var res = await fetch(gasUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-                action: 'create_form',
-                judul: asm.judul || 'Ujian',
-                mapel: asm.mata_pelajaran || '',
-                kelas: asm.kelas || '',
-                tipe_ujian: asm.tipe_ujian || '',
-                durasi: asm.waktu_menit || 0,
-                soal: soalPayload
-            })
+            body: JSON.stringify(gasPayload)
         });
 
         var result = await res.json();
@@ -9212,8 +9469,10 @@ async function generateGoogleFormFromAsesmen(asesmenId) {
         // 7. Tampilkan modal salin link
         showGoogleFormLinkModal(result.formUrl, result.editUrl, asm.judul, result.sheetUrl);
 
-        // 8. Refresh tabel Review & Draft
+        // 8. Refresh tabel Manajemen Asesmen & Soal Ujian
         if (typeof loadReviewDraftList === 'function') loadReviewDraftList();
+        if (typeof loadAsesmenList === 'function') loadAsesmenList();
+        if (typeof loadSoalUjian === 'function') loadSoalUjian();
 
     } catch (e) {
         hideGlobalLoader();
